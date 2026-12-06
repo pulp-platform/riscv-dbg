@@ -174,6 +174,7 @@ module dm_csrs #(
   logic               cmd_valid_d, cmd_valid_q;
   dm::abstractauto_t  abstractauto_d, abstractauto_q;
   dm::sbcs_t          sbcs_d, sbcs_q;
+  dm::sbcs_t          sbcs_rdata;
   logic [63:0]        sbaddr_d, sbaddr_q;
   logic [63:0]        sbdata_d, sbdata_q;
 
@@ -373,7 +374,7 @@ module dm_csrs #(
         dm::HaltSum2: resp_queue_inp.data = haltsum2;
         dm::HaltSum3: resp_queue_inp.data = haltsum3;
         dm::SBCS: begin
-          resp_queue_inp.data = sbcs_q;
+          resp_queue_inp.data = sbcs_rdata;
         end
         dm::SBAddress0: begin
           resp_queue_inp.data = sbaddr_q[31:0];
@@ -606,15 +607,20 @@ module dm_csrs #(
     // WARL behavior of hartsel, depending on NrHarts.
     // If NrHarts = 1 this is just masked to all-zeros.
     {dmcontrol_d.hartselhi, dmcontrol_d.hartsello} &= HartSelMask;
-    // static values for dcsr
-    sbcs_d.sbversion            = 3'd1;
     sbcs_d.sbbusy               = sbbusy_i;
-    sbcs_d.sbasize              = $bits(sbcs_d.sbasize)'(BusWidth);
-    sbcs_d.sbaccess128          = logic'(BusWidth >= 32'd128);
-    sbcs_d.sbaccess64           = logic'(BusWidth >= 32'd64);
-    sbcs_d.sbaccess32           = logic'(BusWidth >= 32'd32);
-    sbcs_d.sbaccess16           = logic'(BusWidth >= 32'd16);
-    sbcs_d.sbaccess8            = logic'(BusWidth >= 32'd8);
+  end
+
+  // The read-only sbcs fields are set on the read path, so they also read
+  // correctly while dmactive = 0.
+  always_comb begin : p_sbcs_rdata
+    sbcs_rdata                  = sbcs_q;
+    sbcs_rdata.sbversion        = 3'd1;
+    sbcs_rdata.sbasize          = $bits(sbcs_rdata.sbasize)'(BusWidth);
+    sbcs_rdata.sbaccess128      = logic'(BusWidth >= 32'd128);
+    sbcs_rdata.sbaccess64       = logic'(BusWidth >= 32'd64);
+    sbcs_rdata.sbaccess32       = logic'(BusWidth >= 32'd32);
+    sbcs_rdata.sbaccess16       = logic'(BusWidth >= 32'd16);
+    sbcs_rdata.sbaccess8        = logic'(BusWidth >= 32'd8);
   end
 
   // Hart writes take precedence over DMI writes to the abstract data registers.
