@@ -92,6 +92,12 @@ module dm_mem #(
       $fatal(1, "MaxRegisterAccessWidth must be 32 or 64.");
   end
 
+  // Each hart polls its own flag byte in 0x400-0x7ff, so at most 1024 harts fit
+  initial begin : p_validate_nr_harts
+    assert (NrHarts <= 1024) else
+      $fatal(1, "NrHarts must be at most 1024.");
+  end
+
   logic [dm::ProgBufSize/2-1:0][63:0]   progbuf;
   logic [7:0][63:0]   abstract_cmd;
   logic [NrHarts-1:0] halted_d, halted_q;

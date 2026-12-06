@@ -8,7 +8,7 @@ This document specifies the processor debug system. The debug system implements 
 - Implementation following the Execution Based method as outlined in Section A.2 of the RISC-V Debug Specification. This allows the execution of arbitrary instructions on the core and requires minimal changes to the core.
 - JTAG Debug Transport Module (DTM) according to the RISC-V Debug Specification.
 - System Bus Access with generic 32 or 64 bit bus interface.
-- Support for up to 2^20 harts through one Debug Module
+- Support for up to 1024 harts through one Debug Module
 - Support for arbitrary memory location of DM
 - Support for one debug scratch register if the DM is located at the zero page.
 
@@ -129,7 +129,7 @@ The debug system can be configured at synthesis time through parameters.
 
 **Parameter Name**      | **Valid values** | **Default** | **Description**
 ----------------------- | ---------------- | ----------- | -------------------------------------------------------------------------------------------------------------
-NrHarts                 | 1..2^20          | 1           | Number of connected harts
+NrHarts                 | 1..1024          | 1           | Number of connected harts
 BusWidth                | 32, 64           | 32          | Address and data width of the debug-memory and SBA interfaces
 DmBaseAddress           |                  | 0x1000      | Base address of the 4 KiB debug-memory window
 SelectableHarts         | NrHarts-bit mask | All harts   | Physically available harts for systems that do not use contiguous hart numbers
