@@ -379,7 +379,10 @@ module dm_csrs #(
           resp_queue_inp.data = sbaddr_q[31:0];
         end
         dm::SBAddress1: begin
-          resp_queue_inp.data = sbaddr_q[63:32];
+          // sbaddress1 is present only if sbasize > 32
+          if (BusWidth > 32) begin
+            resp_queue_inp.data = sbaddr_q[63:32];
+          end
         end
         dm::SBData0: begin
           // access while the SBA was busy
@@ -392,12 +395,15 @@ module dm_csrs #(
           end
         end
         dm::SBData1: begin
-          // access while the SBA was busy
-          if (sbbusy_i || sbcs_q.sbbusyerror) begin
-            sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
-          end else begin
-            resp_queue_inp.data = sbdata_q[63:32];
+          // sbdata1 is present only if sbaccess64 or sbaccess128 is set
+          if (BusWidth >= 64) begin
+            // access while the SBA was busy
+            if (sbbusy_i || sbcs_q.sbbusyerror) begin
+              sbcs_d.sbbusyerror = 1'b1;
+              resp_queue_inp.resp = dm::DTM_BUSY;
+            end else begin
+              resp_queue_inp.data = sbdata_q[63:32];
+            end
           end
         end
         default:;
@@ -524,12 +530,15 @@ module dm_csrs #(
           end
         end
         dm::SBAddress1: begin
-          // access while the SBA was busy
-          if (sbbusy_i || sbcs_q.sbbusyerror) begin
-            sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
-          end else begin
-            sbaddr_d[63:32] = dmi_req_i.data;
+          // sbaddress1 is present only if sbasize > 32
+          if (BusWidth > 32) begin
+            // access while the SBA was busy
+            if (sbbusy_i || sbcs_q.sbbusyerror) begin
+              sbcs_d.sbbusyerror = 1'b1;
+              resp_queue_inp.resp = dm::DTM_BUSY;
+            end else begin
+              sbaddr_d[63:32] = dmi_req_i.data;
+            end
           end
         end
         dm::SBData0: begin
@@ -543,12 +552,15 @@ module dm_csrs #(
           end
         end
         dm::SBData1: begin
-          // access while the SBA was busy
-          if (sbbusy_i || sbcs_q.sbbusyerror) begin
-           sbcs_d.sbbusyerror = 1'b1;
-           resp_queue_inp.resp = dm::DTM_BUSY;
-          end else begin
-            sbdata_d[63:32] = dmi_req_i.data;
+          // sbdata1 is present only if sbaccess64 or sbaccess128 is set
+          if (BusWidth >= 64) begin
+            // access while the SBA was busy
+            if (sbbusy_i || sbcs_q.sbbusyerror) begin
+              sbcs_d.sbbusyerror = 1'b1;
+              resp_queue_inp.resp = dm::DTM_BUSY;
+            end else begin
+              sbdata_d[63:32] = dmi_req_i.data;
+            end
           end
         end
         default:;
