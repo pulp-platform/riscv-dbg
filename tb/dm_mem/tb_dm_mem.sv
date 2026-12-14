@@ -233,7 +233,8 @@ module tb_dm_mem #(
 
     if (BusWidth == 64) begin
       write_debug_memory(dm::DataAddr, BusWidth'(64'h1111_2222_3333_4444));
-      write_debug_memory(dm::DataAddr + 4, BusWidth'(64'h5566_7788_0000_0000), (BusWidth/8)'(8'hf0));
+      write_debug_memory(dm::DataAddr + 4, BusWidth'(64'h5566_7788_0000_0000),
+                         (BusWidth/8)'(8'hf0));
       if (data_in !== 64'h5566_7788_3333_4444) $fatal(1, "data1 write returned %h", data_in);
       write_debug_memory(dm::DataAddr, BusWidth'(64'hdead_beef_0000_0000), (BusWidth/8)'(8'h50));
       if (data_in !== 64'h55ad_77ef_3333_4444) $fatal(1, "masked write returned %h", data_in);
