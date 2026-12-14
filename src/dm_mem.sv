@@ -400,17 +400,16 @@ module dm_mem #(
       // Access Register
       // --------------------
       dm::AccessRegister: begin
-        if (32'(ac_ar.aarsize) < MaxAar && ac_ar.transfer && ac_ar.write) begin
+        if (ac_ar.aarpostincrement || (ac_ar.transfer &&
+            (ac_ar.aarsize < 3'd2 || 32'(ac_ar.aarsize) >= MaxAar || ac_ar.regno > 16'h103f))) begin
+          unsupported_command = 1'b1;
+          abstract_cmd[0][31:0] = dm::ebreak();
+        end else if (!ac_ar.transfer) begin
+          abstract_cmd[0][31:0] = dm::ebreak();
+        end else if (ac_ar.write) begin
           // store a0 in dscratch1
           abstract_cmd[0][31:0] = HasSndScratch ? dm::csrw(dm::CSR_DSCRATCH1, 5'd10) : dm::nop();
-          // this range is reserved
-          if (ac_ar.regno[15:14] != '0) begin
-            abstract_cmd[0][31:0] = dm::ebreak(); // we leave asap
-            unsupported_command = 1'b1;
-          // A0 access needs to be handled separately, as we use A0 to load
-          // the DM address offset need to access DSCRATCH1 in this case
-          end else if (HasSndScratch && ac_ar.regno[12] && (!ac_ar.regno[5]) &&
-                      (ac_ar.regno[4:0] == 5'd10)) begin
+          if (HasSndScratch && ac_ar.regno == 16'h100a) begin
             // store s0 in dscratch
             abstract_cmd[2][31:0]  = dm::csrw(dm::CSR_DSCRATCH0, 5'd8);
             // load from data register
@@ -441,19 +440,12 @@ module dm_mem #(
             // restore s0 again from dscratch
             abstract_cmd[3][63:32] = dm::csrr(dm::CSR_DSCRATCH0, 5'd8);
           end
-        end else if (32'(ac_ar.aarsize) < MaxAar && ac_ar.transfer && !ac_ar.write) begin
+        end else begin
           // store a0 in dscratch1
           abstract_cmd[0][31:0]  = HasSndScratch ?
                                    dm::csrw(dm::CSR_DSCRATCH1, LoadBaseAddr) :
                                    dm::nop();
-          // this range is reserved
-          if (ac_ar.regno[15:14] != '0) begin
-              abstract_cmd[0][31:0] = dm::ebreak(); // we leave asap
-              unsupported_command = 1'b1;
-          // A0 access needs to be handled separately, as we use A0 to load
-          // the DM address offset need to access DSCRATCH1 in this case
-          end else if (HasSndScratch && ac_ar.regno[12] && (!ac_ar.regno[5]) &&
-                      (ac_ar.regno[4:0] == 5'd10)) begin
+          if (HasSndScratch && ac_ar.regno == 16'h100a) begin
             // store s0 in dscratch
             abstract_cmd[2][31:0]  = dm::csrw(dm::CSR_DSCRATCH0, 5'd8);
             // read value from CSR into s0
@@ -484,12 +476,6 @@ module dm_mem #(
             // restore s0 again from dscratch
             abstract_cmd[3][63:32] = dm::csrr(dm::CSR_DSCRATCH0, 5'd8);
           end
-        end else if (32'(ac_ar.aarsize) >= MaxAar || ac_ar.aarpostincrement == 1'b1) begin
-          // this should happend when e.g. ac_ar.aarsize >= MaxAar
-          // Openocd will try to do an access with aarsize=64 bits
-          // first before falling back to 32 bits.
-          abstract_cmd[0][31:0] = dm::ebreak(); // we leave asap
-          unsupported_command = 1'b1;
         end
 
         // Check whether we need to execute the program buffer. When we
