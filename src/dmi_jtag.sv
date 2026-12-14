@@ -227,15 +227,8 @@ module dmi_jtag #(
         end
       endcase
 
-      // update means we got another request but we didn't finish
-      // the one in progress, this state is sticky
-      if (update && state_q != Idle) begin
-        error_dmi_busy = 1'b1;
-      end
-
-      // A pending read or write cannot return a valid result at Capture.
-      // Report a sticky busy status for either operation.
-      if (capture && state_q inside {Read, WaitReadValid, Write, WaitWriteValid}) begin
+      // Scans of other TAP registers do not attempt a DMI access.
+      if (dmi_select && (capture || update) && state_q != Idle) begin
         error_dmi_busy = 1'b1;
       end
 
