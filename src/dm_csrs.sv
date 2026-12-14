@@ -321,6 +321,7 @@ module dm_csrs #(
     sbdata_d            = sbdata_q;
 
     resp_queue_inp.data     = 32'h0;
+    // Register conflicts complete on DMI and set cmderr or sbbusyerror.
     resp_queue_inp.resp     = dm::DTM_SUCCESS;
     cmd_valid_d             = 1'b0;
     sbaddress_write_valid_o = 1'b0;
@@ -341,7 +342,6 @@ module dm_csrs #(
               cmd_valid_d = abstractauto_q.autoexecdata[autoexecdata_idx];
           // An abstract command was executing while one of the data registers was read
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -364,7 +364,6 @@ module dm_csrs #(
 
           // An abstract command was executing while one of the progbuf registers was read
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -390,7 +389,6 @@ module dm_csrs #(
           // access while the SBA was busy
           if (sbbusy_i || sbcs_q.sbbusyerror) begin
             sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbdata_read_valid_o = (sbcs_q.sberror == '0);
             resp_queue_inp.data = sbdata_q[31:0];
@@ -402,7 +400,6 @@ module dm_csrs #(
             // access while the SBA was busy
             if (sbbusy_i || sbcs_q.sbbusyerror) begin
               sbcs_d.sbbusyerror = 1'b1;
-              resp_queue_inp.resp = dm::DTM_BUSY;
             end else begin
               resp_queue_inp.data = sbdata_q[63:32];
             end
@@ -425,7 +422,6 @@ module dm_csrs #(
                 cmd_valid_d = abstractauto_q.autoexecdata[autoexecdata_idx];
             //An abstract command was executing while one of the data registers was written
             end else begin
-              resp_queue_inp.resp = dm::DTM_BUSY;
               if (cmderr_q == dm::CmdErrNone) begin
                 cmderr_d = dm::CmdErrBusy;
               end
@@ -459,7 +455,6 @@ module dm_csrs #(
           if (!cmdbusy) begin
             cmderr_d = dm::cmderr_e'(~dmi_req_i.data[10:8] & cmderr_q);
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -473,7 +468,6 @@ module dm_csrs #(
           // if there was an attempted to write during a busy execution
           // and the cmderror field is zero set the busy error
           end else if (cmdbusy) begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -487,7 +481,6 @@ module dm_csrs #(
             abstractauto_d.autoexecdata    = 12'(dmi_req_i.data[dm::DataCount-1:0]);
             abstractauto_d.autoexecprogbuf = 16'(dmi_req_i.data[dm::ProgBufSize-1+16:16]);
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -505,7 +498,6 @@ module dm_csrs #(
               cmd_valid_d = abstractauto_q.autoexecprogbuf[{1'b1, dmi_req_i.addr[3:0]}];
           //An abstract command was executing while one of the progbuf registers was written
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -515,7 +507,6 @@ module dm_csrs #(
           // access while the SBA was busy
           if (sbbusy_i) begin
             sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbcs = dm::sbcs_t'(dmi_req_i.data);
             sbcs_d = sbcs;
@@ -528,7 +519,6 @@ module dm_csrs #(
           // access while the SBA was busy
           if (sbbusy_i || sbcs_q.sbbusyerror) begin
             sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbaddr_d[31:0] = dmi_req_i.data;
             sbaddress_write_valid_o = (sbcs_q.sberror == '0);
@@ -540,7 +530,6 @@ module dm_csrs #(
             // access while the SBA was busy
             if (sbbusy_i || sbcs_q.sbbusyerror) begin
               sbcs_d.sbbusyerror = 1'b1;
-              resp_queue_inp.resp = dm::DTM_BUSY;
             end else begin
               sbaddr_d[63:32] = dmi_req_i.data;
             end
@@ -550,7 +539,6 @@ module dm_csrs #(
           // access while the SBA was busy
           if (sbbusy_i || sbcs_q.sbbusyerror) begin
            sbcs_d.sbbusyerror = 1'b1;
-           resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbdata_d[31:0] = dmi_req_i.data;
             sbdata_write_valid_o = (sbcs_q.sberror == '0);
@@ -562,7 +550,6 @@ module dm_csrs #(
             // access while the SBA was busy
             if (sbbusy_i || sbcs_q.sbbusyerror) begin
               sbcs_d.sbbusyerror = 1'b1;
-              resp_queue_inp.resp = dm::DTM_BUSY;
             end else begin
               sbdata_d[63:32] = dmi_req_i.data;
             end

@@ -188,7 +188,7 @@ module tb_dm_top_multihart_resume #(
       dmi_req.data = (i == 0) ? 32'h0022_1002 : 32'h4000_0001;
       @(negedge clk);
       dmi_req_valid = 1'b0;
-      if (!dmi_resp_valid || dmi_resp.resp != ((i == 0) ? dm::DTM_BUSY : dm::DTM_SUCCESS)) begin
+      if (!dmi_resp_valid || dmi_resp.resp != dm::DTM_SUCCESS) begin
         $fatal(1, "unexpected DMI response during command admission");
       end
       if (!dut.cmdbusy || dut.cmd != ReadX1 || dut.resumereq != '0) begin
@@ -837,6 +837,33 @@ module tb_dm_top_multihart_resume #(
       end
       expect_halted_vector('0);
       expect_resume_ack_vector('1);
+
+      // The DMI helpers require successful responses even when the DM reports a conflict.
+      begin
+        dm::abstractcs_t abstractcs;
+        dm::sbcs_t sbcs;
+        logic [31:0] data;
+
+        write_debug_memory(HaltedAddr, 0);
+        write_dmi(8'(dm::Data0), 32'h1234);
+        write_dmi(8'(dm::Command), 32'h0022_1001);
+        write_dmi(8'(dm::Data0), 32'h5678);
+        read_dmi(8'(dm::AbstractCS), data);
+        abstractcs = dm::abstractcs_t'(data);
+        if (!abstractcs.busy || abstractcs.cmderr != dm::CmdErrBusy) begin
+          $fatal(1, "missing abstract command busy error");
+        end
+        write_debug_memory(GoingAddr, 0);
+        write_debug_memory(HaltedAddr, 0);
+        read_dmi(8'(dm::Data0), data);
+        if (data != 32'h1234) $fatal(1, "busy write changed data0");
+
+        write_dmi(8'(dm::SBData0), 32'h1234);
+        read_dmi(8'(dm::SBData0), data);
+        read_dmi(8'(dm::SBCS), data);
+        sbcs = dm::sbcs_t'(data);
+        if (!sbcs.sbbusy || !sbcs.sbbusyerror) $fatal(1, "missing SBA busy error");
+      end
     end else if (NrHarts == 4) begin
       check_deactivation();
       // Power-of-two hart selection must preserve an unrelated stale
