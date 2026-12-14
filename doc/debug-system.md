@@ -29,7 +29,7 @@ Halt groups (Section 3.6)              | Not supported at this time.
 Hardware triggers                      | Not supported at this time. Triggers read 0 according to the specification.
 System Bus Access (SBA) (Section 3.10) | Supported with generic 32 or 64 bit wide interface.
 Authentication                         | Not supported at this time.
-Non-intrusive access to core registers | Not supported at this time. All registers must be accessed through the program buffer.
+Non-intrusive access to core registers | Not supported at this time. Registers can only be accessed while the hart is halted, using the Access Register abstract command or the program buffer.
 
 # Theory of Operations
 
@@ -445,6 +445,7 @@ The Debug Module exposes a 4 KiB memory window over its device bus interface.
 This memory is called the Debug Memory.
 It consists of a ROM portion, containing the Debug ROM, multiple memory-mapped control and status registers, and a RAM portion, the Program Buffer.
 The Debug Memory should only be accessible from the CPU if it is in debug mode.
+The Debug Module does not enforce this, so restricting access is the responsibility of the system.
 
 ### Debug Memory Map
 
