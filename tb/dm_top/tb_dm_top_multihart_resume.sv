@@ -765,7 +765,7 @@ module tb_dm_top_multihart_resume #(
         $fatal(1, "debug module did not reactivate");
       end
 
-      // Keep an unavailable request outstanding across ndmreset
+      // Reset cancels pending resumes without clearing completed acknowledgements.
       write_debug_memory(HaltedAddr, 0);
       write_debug_memory(ResumingAddr, 0);
       expect_resume_ack(0, 1'b1);
@@ -782,10 +782,8 @@ module tb_dm_top_multihart_resume #(
       expect_halted(HartTwo, 1'b0);
       expect_resume_ack(0, 1'b1);
       expect_resume_ack(HartTwo, 1'b0);
-      expect_resume_request(HartTwo, 1'b1);
+      expect_resume_request(HartTwo, 1'b0);
 
-      // The unavailable request remains pending after reset while another hart
-      // executes an access register command
       write_dmcontrol(20'(HartTwo), 1'b0, 1'b0);
       if (ndmreset) begin
         $fatal(1, "ndmreset did not deassert");
@@ -802,7 +800,9 @@ module tb_dm_top_multihart_resume #(
       write_debug_memory(HaltedAddr, 0);
       execute_access_register_command(0);
       unavailable_i[HartTwo] = 1'b0;
-      expect_resume_request(HartTwo, 1'b1);
+      write_debug_memory(HaltedAddr, HartTwo);
+      expect_resume_flag(HartTwo, 1'b0);
+      execute_access_register_command(HartTwo);
     end else if (NrHarts == 1) begin
       // The singleton case still exercises stale-ack clearing and normal
       // request completion before checking ndmreset acknowledgement retention
@@ -999,9 +999,10 @@ module tb_dm_top_multihart_resume #(
       end
       write_debug_memory(HaltedAddr, 0);
       execute_access_register_command(0);
-      expect_resume_flag(LastHart, 1'b1);
-      expect_resume_request(LastHart, 1'b1);
+      expect_resume_request(LastHart, 1'b0);
       unavailable_i[LastHart] = 1'b0;
+      write_debug_memory(HaltedAddr, LastHart);
+      expect_resume_flag(LastHart, 1'b0);
     end else begin
       $fatal(1, "unsupported NrHarts=%0d", NrHarts);
     end
