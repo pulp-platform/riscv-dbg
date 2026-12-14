@@ -200,6 +200,12 @@ module dm_mem #(
       cmderror_o = dm::CmdErrorException;
     end
 
+    // A command cut off by reset must not report success with stale results
+    if (ndmreset_i && state_q != Idle) begin
+      cmderror_valid_o = 1'b1;
+      cmderror_o       = dm::CmdErrorHaltResume;
+    end
+
     if (!dmactive_i || ndmreset_i) begin
       state_d = Idle;
       go      = 1'b0;
