@@ -30,7 +30,7 @@ module tb_dm_mem #(
   logic [NrHarts-1:0]               halted;
   logic [dm::ProgBufSize-1:0][31:0] progbuf;
   logic [dm::DataCount-1:0][31:0]   data_in, data_out;
-  logic                             data_valid, cmd_valid, write_register, cmderror_valid;
+  logic                             data_valid, cmd_valid, cmderror_valid;
   dm::command_t                     command;
   dm::ac_ar_cmd_t                   access_register;
   dm::cmderr_e                      cmderror;
@@ -47,11 +47,6 @@ module tb_dm_mem #(
   end
 
   always_comb begin
-    access_register                  = '0;
-    access_register.aarsize          = 3'(AarSize);
-    access_register.transfer         = 1'b1;
-    access_register.write            = write_register;
-    access_register.regno            = 16'h1001;
     command                          = '0;
     command.cmdtype                  = dm::AccessRegister;
     command.control                  = access_register;
@@ -152,7 +147,7 @@ module tb_dm_mem #(
     logic [BusWidth-1:0] read_data;
     logic [31:0]         expected_instruction;
 
-    write_register = write_register_value;
+    access_register.write = write_register_value;
     cmd_valid      = 1'b1;
     #1ns;
     if (ExpectSupported) begin
@@ -180,6 +175,50 @@ module tb_dm_mem #(
       $fatal(1, "generated instruction %08x does not match expected %08x for write=%0b",
              read_data[31:0], expected_instruction, write_register_value);
     end
+  endtask
+
+  task automatic check_unsupported(input logic [2:0] size, input logic [15:0] regno,
+                                   input bit postincrement);
+    access_register = '0;
+    access_register.transfer = 1'b1;
+    access_register.aarsize = size;
+    access_register.regno = regno;
+    access_register.aarpostincrement = postincrement;
+    @(negedge clk);
+    cmd_valid = 1'b1;
+    #1ns;
+    if (!cmderror_valid || cmderror != dm::CmdErrNotSupported) begin
+      $fatal(1, "command %08x was not rejected as unsupported", command);
+    end
+    cmd_valid = 1'b0;
+  endtask
+
+  task automatic check_no_transfer(input bit postexec);
+    localparam logic [11:0] ProgBufAddr = dm::DataAddr - 4 * dm::ProgBufSize;
+    logic [BusWidth-1:0] read_data;
+
+    // The size and register number are ignored when transfer is clear.
+    access_register = '0;
+    access_register.aarsize = '1;
+    access_register.regno = '1;
+    access_register.postexec = postexec;
+    @(negedge clk);
+    cmd_valid = 1'b1;
+    #1ns;
+    if (cmderror_valid) $fatal(1, "unexpected error for command %08x", command);
+    @(negedge clk);
+    cmd_valid = 1'b0;
+    if (postexec) begin
+      read_debug_memory(12'h300, read_data);
+      if (read_data[31:0] !== dm::jal('0, 21'(ProgBufAddr) - 21'h300)) begin
+        $fatal(1, "postexec did not jump to the program buffer");
+      end
+    end else begin
+      read_debug_memory(AbstractCmdAddr - 16, read_data);
+      if (read_data[31:0] !== dm::ebreak()) $fatal(1, "missing ebreak for empty command");
+    end
+    write_debug_memory(12'h108, '0);
+    write_debug_memory(HaltedAddr, BusWidth'(HartSel));
   endtask
 
   task automatic check_64_over_32_data_mapping;
@@ -218,7 +257,10 @@ module tb_dm_mem #(
     progbuf        = '0;
     data_in        = '0;
     cmd_valid      = 1'b0;
-    write_register = 1'b0;
+    access_register = '0;
+    access_register.transfer = 1'b1;
+    access_register.aarsize = 3'(AarSize);
+    access_register.regno = 16'h1001;
 
     @(posedge rst_n);
 
@@ -232,6 +274,13 @@ module tb_dm_mem #(
     check_access_register(1'b0);
     check_access_register(1'b1);
     check_64_over_32_data_mapping();
+    check_unsupported(3'd0, 16'h1001, 1'b0);
+    check_unsupported(3'd1, 16'h1001, 1'b0);
+    check_unsupported(3'd2, 16'h1040, 1'b0);
+    check_unsupported(3'd2, 16'h2000, 1'b0);
+    check_unsupported(3'd2, 16'h1001, 1'b1);
+    check_no_transfer(1'b0);
+    check_no_transfer(1'b1);
 
     $display("tb_dm_mem: BusWidth=%0d MaxRegisterAccessWidth=%0d HartSel=%0d AarSize=%0d passed",
              BusWidth, MaxRegisterAccessWidth, HartSel, AarSize);
