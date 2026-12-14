@@ -172,6 +172,7 @@ module dm_csrs #(
   dm::cmderr_e        cmderr_d, cmderr_q;
   dm::command_t       command_d, command_q;
   logic               cmd_valid_d, cmd_valid_q;
+  logic               cmdbusy;
   dm::abstractauto_t  abstractauto_d, abstractauto_q;
   dm::sbcs_t          sbcs_d, sbcs_q;
   dm::sbcs_t          sbcs_rdata;
@@ -239,6 +240,8 @@ module dm_csrs #(
   // types instead.
   assign autoexecdata_idx = 4'({dm_csr_addr} - {dm::Data0});
 
+  assign cmdbusy = cmd_valid_q || cmdbusy_i;
+
   assign dmcontrol_write_hartsel = {dmi_req_i.data[15:6], dmi_req_i.data[25:16]}
                                    & HartSelMask;
   assign dmcontrol_write_hart = dmcontrol_write_hartsel[HartSelLen-1:0];
@@ -246,7 +249,7 @@ module dm_csrs #(
   assign dmcontrol_write_accepted = dmi_req_ready_o && dmi_req_valid_i &&
                                     dtm_op == dm::DTM_WRITE &&
                                     dm_csr_addr == dm::DMControl;
-  assign dmcontrol_write_resumereq = dmcontrol_write_accepted && !cmdbusy_i && dmi_req_i.data[30];
+  assign dmcontrol_write_resumereq = dmcontrol_write_accepted && !cmdbusy && dmi_req_i.data[30];
   assign dmcontrol_write_haltreq = dmi_req_i.data[31];
   assign dmcontrol_write_dmactive = dmi_req_i.data[0];
 
@@ -294,7 +297,7 @@ module dm_csrs #(
     abstractcs = '0;
     abstractcs.datacount = dm::DataCount;
     abstractcs.progbufsize = dm::ProgBufSize;
-    abstractcs.busy = cmdbusy_i;
+    abstractcs.busy = cmdbusy;
     abstractcs.cmderr = cmderr_q;
 
     // abstractautoexec
@@ -331,7 +334,7 @@ module dm_csrs #(
       unique case (dm_csr_addr) inside
         [(dm::Data0):DataEnd]: begin
           resp_queue_inp.data = data_q[DataIndexWidth'(autoexecdata_idx)];
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             // check whether we need to re-execute the command (just give a cmd_valid)
             if (cmderr_q == dm::CmdErrNone)
               cmd_valid_d = abstractauto_q.autoexecdata[autoexecdata_idx];
@@ -352,7 +355,7 @@ module dm_csrs #(
         dm::NextDM:       resp_queue_inp.data = next_dm_addr_i;
         [(dm::ProgBuf0):ProgBufEnd]: begin
           resp_queue_inp.data = progbuf_q[dmi_req_i.addr[$clog2(dm::ProgBufSize)-1:0]];
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             // check whether we need to re-execute the command (just give a cmd_valid)
             // range of autoexecprogbuf is 31:16
             if (cmderr_q == dm::CmdErrNone)
@@ -414,7 +417,7 @@ module dm_csrs #(
         [(dm::Data0):DataEnd]: begin
           if (dm::DataCount > 0) begin
             // attempts to write them while busy is set does not change their value
-            if (!cmdbusy_i) begin
+            if (!cmdbusy) begin
               data_d_dmi[dmi_req_i.addr[DataIndexWidth-1:0]] = dmi_req_i.data;
               // check whether we need to re-execute the command (just give a cmd_valid)
               if (cmderr_q == dm::CmdErrNone)
@@ -429,13 +432,13 @@ module dm_csrs #(
           end
         end
         dm::DMControl: begin
-          if (cmdbusy_i) begin
+          if (cmdbusy) begin
             dmcontrol_d.ndmreset = dmi_req_i.data[1];
             dmcontrol_d.dmactive = dmi_req_i.data[0];
           end else begin
             dmcontrol_d = dmi_req_i.data;
           end
-          if (!cmdbusy_i && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
+          if (!cmdbusy && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
               dmcontrol_write_hart_valid && SelectableHarts[dmcontrol_write_hart]) begin
             haltreq_d[dmcontrol_write_hart] = dmcontrol_write_haltreq;
             if (dmcontrol_d.ackhavereset) begin
@@ -452,7 +455,7 @@ module dm_csrs #(
           // them. No abstract command is started until the value is
           // reset to 0.
           // reads during abstract command execution are not allowed
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             cmderr_d = dm::cmderr_e'(~dmi_req_i.data[10:8] & cmderr_q);
           end else begin
             resp_queue_inp.resp = dm::DTM_BUSY;
@@ -463,12 +466,12 @@ module dm_csrs #(
         end
         dm::Command: begin
           // writes are ignored if a command is already busy or if cmderr is non-zero
-          if (!cmdbusy_i && cmderr_q == dm::CmdErrNone) begin
+          if (!cmdbusy && cmderr_q == dm::CmdErrNone) begin
             cmd_valid_d = 1'b1;
             command_d = dm::command_t'(dmi_req_i.data);
           // if there was an attempted to write during a busy execution
           // and the cmderror field is zero set the busy error
-          end else if (cmdbusy_i) begin
+          end else if (cmdbusy) begin
             resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
@@ -478,7 +481,7 @@ module dm_csrs #(
         dm::NextDM:; // nextdm is R/O
         dm::AbstractAuto: begin
           // this field can only be written legally when there is no command executing
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             abstractauto_d                 = 32'h0;
             abstractauto_d.autoexecdata    = 12'(dmi_req_i.data[dm::DataCount-1:0]);
             abstractauto_d.autoexecprogbuf = 16'(dmi_req_i.data[dm::ProgBufSize-1+16:16]);
@@ -491,7 +494,7 @@ module dm_csrs #(
         end
         [(dm::ProgBuf0):ProgBufEnd]: begin
           // attempts to write them while busy is set does not change their value
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             progbuf_d[dmi_req_i.addr[$clog2(dm::ProgBufSize)-1:0]] = dmi_req_i.data;
             // check whether we need to re-execute the command (just give a cmd_valid)
             // this should probably throw an error if executed during another command

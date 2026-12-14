@@ -155,6 +155,56 @@ module tb_dm_top_multihart_resume #(
     @(posedge clk);
   endtask
 
+  task automatic check_command_admission;
+    localparam logic [31:0] ReadX1 = 32'h0022_1001;
+    logic [31:0] data;
+    dm::abstractcs_t status;
+
+    write_debug_memory(HaltedAddr, 0);
+    unavailable_i[0] = 1'b1;
+    write_dmi(8'(dm::Command), ReadX1);
+    read_dmi(8'(dm::AbstractCS), data);
+    status = dm::abstractcs_t'(data);
+    if (status.busy || status.cmderr != dm::CmdErrorHaltResume) begin
+      $fatal(1, "command accepted for unavailable hart");
+    end
+    unavailable_i[0] = 1'b0;
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+
+    // Keep DMI valid across consecutive requests to exercise the admission cycle.
+    for (int i = 0; i < 2; i++) begin
+      if (i == 1) write_dmi(8'(dm::AbstractAuto), 1);
+      @(negedge clk);
+      dmi_req_valid = 1'b1;
+      dmi_req.op = dm::DTM_WRITE;
+      dmi_req.addr = (i == 0) ? 7'(dm::Command) : 7'(dm::Data0);
+      dmi_req.data = (i == 0) ? ReadX1 : '0;
+      @(negedge clk);
+      if (!dmi_resp_valid || dmi_resp.resp != dm::DTM_SUCCESS || !dmi_req_ready) begin
+        $fatal(1, "could not issue consecutive DMI requests");
+      end
+      dmi_req.addr = (i == 0) ? 7'(dm::Command) : 7'(dm::DMControl);
+      dmi_req.data = (i == 0) ? 32'h0022_1002 : 32'h4000_0001;
+      @(negedge clk);
+      dmi_req_valid = 1'b0;
+      if (!dmi_resp_valid || dmi_resp.resp != ((i == 0) ? dm::DTM_BUSY : dm::DTM_SUCCESS)) begin
+        $fatal(1, "unexpected DMI response during command admission");
+      end
+      if (!dut.cmdbusy || dut.cmd != ReadX1 || dut.resumereq != '0) begin
+        $fatal(1, "command overwritten or resume accepted during admission");
+      end
+      write_debug_memory(GoingAddr, 0);
+      write_debug_memory(HaltedAddr, 0);
+      read_dmi(8'(dm::AbstractCS), data);
+      status = dm::abstractcs_t'(data);
+      if (status.busy || status.cmderr != ((i == 0) ? dm::CmdErrBusy : dm::CmdErrNone)) begin
+        $fatal(1, "unexpected command status after consecutive DMI requests");
+      end
+      write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    end
+    write_dmi(8'(dm::AbstractAuto), 0);
+  endtask
+
   task automatic execute_access_register_command(
     input int unsigned command_hart,
     input bit          expect_resume_rejection = 1'b0
@@ -498,6 +548,7 @@ module tb_dm_top_multihart_resume #(
 
     if (NrHarts == 3) begin
       check_run_control();
+      check_command_admission();
       // Harts 0 and 2 are selectable; hart 1 is intentionally masked out to
       // exercise the non-trivial SelectableHarts parameter
       // A stale halted cache must not create a request for an unavailable hart
