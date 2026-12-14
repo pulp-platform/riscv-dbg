@@ -205,8 +205,7 @@ module dm_mem #(
       cmderror_o = dm::CmdErrorException;
     end
 
-    if (ndmreset_i) begin
-      // Clear state of hart and its control signals when it is being reset.
+    if (!dmactive_i || ndmreset_i) begin
       state_d = Idle;
       go      = 1'b0;
     end

@@ -30,6 +30,7 @@ module tb_dm_top_multihart_resume #(
   logic clk, rst_n;
 
   logic ndmreset, ndmreset_ack, dmactive;
+  logic master_gnt, master_r_valid;
 
   logic        slave_req, slave_we;
   logic [BusWidth-1:0] slave_addr, slave_wdata;
@@ -72,11 +73,11 @@ module tb_dm_top_multihart_resume #(
     .master_we_o            (                 ),
     .master_wdata_o         (                 ),
     .master_be_o            (                 ),
-    .master_gnt_i           ( 1'b0            ),
-    .master_r_valid_i       ( 1'b0            ),
-    .master_r_err_i         ( 1'b0            ),
+    .master_gnt_i           ( master_gnt      ),
+    .master_r_valid_i       ( master_r_valid  ),
+    .master_r_err_i         ( master_r_valid  ),
     .master_r_other_err_i   ( 1'b0            ),
-    .master_r_rdata_i       ( '0              ),
+    .master_r_rdata_i       ( '1              ),
     .dmi_rst_ni             ( rst_n           ),
     .dmi_req_valid_i        ( dmi_req_valid   ),
     .dmi_req_ready_o        ( dmi_req_ready   ),
@@ -419,6 +420,79 @@ module tb_dm_top_multihart_resume #(
     end
   endtask
 
+  task automatic check_deactivation;
+    logic [31:0] data;
+    logic [BusWidth-1:0] flags;
+    dm::abstractcs_t abstractcs;
+    dm::sbcs_t sbcs;
+
+    // Deactivate both before and after the hart acknowledges Go.
+    write_debug_memory(HaltedAddr, 0);
+    for (int executing = 0; executing < 2; executing++) begin
+      write_dmi(8'(dm::Command), 32'h0022_1001);
+      read_debug_memory(12'h400, flags);
+      if (!flags[0]) $fatal(1, "Missing Go before deactivation");
+      if (executing == 1) write_debug_memory(GoingAddr, 0);
+      write_dmcontrol(0, 0, 0, 0, 0);
+      write_dmcontrol(0, 0, 0);
+      read_dmi(8'(dm::AbstractCS), data);
+      abstractcs = dm::abstractcs_t'(data);
+      read_debug_memory(12'h400, flags);
+      if (abstractcs.busy || flags[0]) $fatal(1, "Command survived deactivation");
+    end
+
+    write_dmcontrol(0, 0, 0, 0, 0);
+    write_dmi(8'(dm::SBData0), 1);
+    if (dut.master_req_o) $fatal(1, "Inactive DM issued an SBA request");
+    write_dmcontrol(0, 0, 0);
+
+    // Deactivate before grant for a byte write and after grant for a read.
+    for (int granted = 0; granted < 2; granted++) begin
+      sbcs = '0;
+      sbcs.sbreadonaddr = granted == 1;
+      sbcs.sbautoincrement = 1'b1;
+      write_dmi(8'(dm::SBCS), sbcs);
+      write_dmi(8'(dm::SBAddress0), 32'h101);
+      if (granted == 1) begin
+        @(negedge clk);
+        if (!dut.master_req_o || dut.master_we_o) $fatal(1, "Missing SBA read");
+        master_gnt = 1'b1;
+        @(negedge clk);
+        master_gnt = 1'b0;
+      end else begin
+        write_dmi(8'(dm::SBData0), 32'hab);
+      end
+      write_dmcontrol(0, 0, 0, 0, 0);
+      write_dmcontrol(0, 0, 0);
+      read_dmi(8'(dm::SBCS), data);
+      sbcs = dm::sbcs_t'(data);
+      if (!sbcs.sbbusy || sbcs.sbaccess != 2) $fatal(1, "Incorrect SBCS during drain");
+      read_dmi(8'(dm::SBAddress0), data);
+      if (data != 0) $fatal(1, "Stale SBA address after reactivation");
+      @(negedge clk);
+      if (granted == 0) begin
+        if (!dut.master_req_o || !dut.master_we_o || dut.master_add_o != BusWidth'(32'h101) ||
+            dut.master_wdata_o != BusWidth'(32'hab00) || dut.master_be_o != 2) begin
+          $fatal(1, "Stalled SBA request changed before grant");
+        end
+        master_gnt = 1'b1;
+        @(negedge clk);
+        master_gnt = 1'b0;
+      end
+      if (dut.master_req_o) $fatal(1, "Granted request replayed");
+      master_r_valid = 1'b1;
+      @(negedge clk);
+      master_r_valid = 1'b0;
+      read_dmi(8'(dm::SBCS), data);
+      sbcs = dm::sbcs_t'(data);
+      if (sbcs.sbbusy || sbcs.sberror != 0) $fatal(1, "Stale SBA status after drain");
+      read_dmi(8'(dm::SBData0), data);
+      if (data != 0) $fatal(1, "Stale SBA data after drain");
+      read_dmi(8'(dm::SBAddress0), data);
+      if (data != 0) $fatal(1, "Stale SBA address after drain");
+    end
+  endtask
+
   task automatic check_invalid_debug_hart;
     logic [NrHarts-1:0] halted_before;
     logic [NrHarts-1:0] resumeack_before;
@@ -518,6 +592,8 @@ module tb_dm_top_multihart_resume #(
     logic [NrHarts-1:0] resumeack_before_invalid;
     logic [NrHarts-1:0] expected_resumeack_before_ndmreset;
 
+    master_gnt = 1'b0;
+    master_r_valid = 1'b0;
     rst_n       = 1'b0;
     slave_req   = 1'b0;
     slave_we    = 1'b1;
@@ -762,6 +838,7 @@ module tb_dm_top_multihart_resume #(
       expect_halted_vector('0);
       expect_resume_ack_vector('1);
     end else if (NrHarts == 4) begin
+      check_deactivation();
       // Power-of-two hart selection must preserve an unrelated stale
       // acknowledgement and support same-edge clear/ack traffic
       write_debug_memory(HaltedAddr, 0);

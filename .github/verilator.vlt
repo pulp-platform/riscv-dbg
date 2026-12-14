@@ -17,8 +17,6 @@ lint_off -rule UNUSEDPARAM -file "*src/dm_pkg.sv"
 
 // Preserve the public helper signatures; JAL and AUIPC immediates are aligned, so bit zero is not encoded.
 lint_off -rule UNUSEDSIGNAL -file "*src/dm_pkg.sv" -match "Bits of function variable are not used: 'imm'[0]*"
-// Keep the public port until dmactive SBA reset behavior is resolved.
-lint_off -rule UNUSEDSIGNAL -file "*src/dm_sba.sv" -match "Signal is not used: 'dmactive_i'*"
 // Preserve the specification-sized public hart selector; the default one-hart configuration only uses bit zero.
 lint_off -rule UNUSEDSIGNAL -file "*src/dm_mem.sv" -match "Bits of signal are not used: 'hartsel_i'[19:1]*"
 // Bit 23 is reserved in the Access Register command encoding.

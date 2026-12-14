@@ -176,6 +176,7 @@ module dm_csrs #(
   dm::abstractauto_t  abstractauto_d, abstractauto_q;
   dm::sbcs_t          sbcs_d, sbcs_q;
   dm::sbcs_t          sbcs_rdata;
+  logic               sbreset, sbdrain_d, sbdrain_q;
   logic [63:0]        sbaddr_d, sbaddr_q;
   logic [63:0]        sbdata_d, sbdata_q;
 
@@ -377,12 +378,12 @@ module dm_csrs #(
           resp_queue_inp.data = sbcs_rdata;
         end
         dm::SBAddress0: begin
-          resp_queue_inp.data = sbaddr_q[31:0];
+          resp_queue_inp.data = sbdrain_q ? 32'b0 : sbaddr_q[31:0];
         end
         dm::SBAddress1: begin
           // sbaddress1 is present only if sbasize > 32
           if (BusWidth > 32) begin
-            resp_queue_inp.data = sbaddr_q[63:32];
+            resp_queue_inp.data = sbdrain_q ? 32'b0 : sbaddr_q[63:32];
           end
         end
         dm::SBData0: begin
@@ -582,13 +583,18 @@ module dm_csrs #(
     // -------------
     // System Bus
     // -------------
-    // set bus error
-    if (sberror_valid_i) begin
-      sbcs_d.sberror = sberror_i;
-    end
-    // update read data
-    if (sbdata_valid_i) begin
-      sbdata_d = 64'(sbdata_i);
+    // Hold the bus payload through grant and discard the response from the previous session.
+    sbreset = !dmcontrol_q.dmactive || !dmcontrol_d.dmactive;
+    sbdrain_d = (sbreset || sbdrain_q) && sbbusy_i &&
+                !sbdata_valid_i && !sberror_valid_i;
+    if (sbreset) sbcs_d = '0;
+    if (sbreset || sbdrain_q) begin
+      sbcs_d.sbaccess = sbdrain_d ? sbcs_q.sbaccess : 3'd2;
+      sbaddr_d = sbdrain_d ? sbaddr_q : '0;
+      sbdata_d = sbdrain_d ? sbdata_q : '0;
+    end else begin
+      if (sberror_valid_i) sbcs_d.sberror = sberror_i;
+      if (sbdata_valid_i) sbdata_d = 64'(sbdata_i);
     end
 
     // dmcontrol
@@ -624,13 +630,14 @@ module dm_csrs #(
     // WARL behavior of hartsel, depending on NrHarts.
     // If NrHarts = 1 this is just masked to all-zeros.
     {dmcontrol_d.hartselhi, dmcontrol_d.hartsello} &= HartSelMask;
-    sbcs_d.sbbusy               = sbbusy_i;
   end
 
   // The read-only sbcs fields are set on the read path, so they also read
   // correctly while dmactive = 0.
   always_comb begin : p_sbcs_rdata
     sbcs_rdata                  = sbcs_q;
+    sbcs_rdata.sbbusy           = dmcontrol_q.dmactive && sbbusy_i;
+    if (sbdrain_q) sbcs_rdata.sbaccess = 3'd2;
     sbcs_rdata.sbversion        = 3'd1;
     sbcs_rdata.zero0            = '0;
     sbcs_rdata.sbasize          = $bits(sbcs_rdata.sbasize)'(BusWidth);
@@ -687,12 +694,17 @@ module dm_csrs #(
       progbuf_q      <= '0;
       data_q         <= '0;
       sbcs_q         <= '{default: '0,  sbaccess: 3'd2};
+      sbdrain_q      <= '0;
       sbaddr_q       <= '0;
       sbdata_q       <= '0;
       havereset_q    <= '1;
       haltreq_q      <= '0;
       resume_pending_q <= '0;
     end else begin
+      sbdrain_q      <= sbdrain_d;
+      sbcs_q         <= sbcs_d;
+      sbaddr_q       <= sbaddr_d;
+      sbdata_q       <= sbdata_d;
       havereset_q    <= SelectableHarts & havereset_d;
       // synchronous re-set of debug module, active-low, except for dmactive
       if (!dmcontrol_q.dmactive) begin
@@ -718,9 +730,6 @@ module dm_csrs #(
         abstractauto_q               <= '0;
         progbuf_q                    <= '0;
         data_q                       <= '0;
-        sbcs_q                       <= '{default: '0,  sbaccess: 3'd2};
-        sbaddr_q                     <= '0;
-        sbdata_q                     <= '0;
       end else begin
         dmcontrol_q                  <= dmcontrol_d;
         haltreq_q                    <= haltreq_d;
@@ -731,9 +740,6 @@ module dm_csrs #(
         abstractauto_q               <= abstractauto_d;
         progbuf_q                    <= progbuf_d;
         data_q                       <= data_d;
-        sbcs_q                       <= sbcs_d;
-        sbaddr_q                     <= sbaddr_d;
-        sbdata_q                     <= sbdata_d;
       end
     end
   end
