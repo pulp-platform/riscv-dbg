@@ -91,7 +91,7 @@ module dm_sba #(
   logic [BusWidth-1:0] sbaccess_mask;
   assign sbaccess_mask = {BusWidth{1'b1}} << sbaccess_i;
 
-  logic addr_incr_en;
+  logic addr_incr_en, read_on_data_q;
   logic [BusWidth-1:0] addr_incr;
   assign addr_incr = (addr_incr_en) ? (BusWidth'(1'b1) << sbaccess_i) : '0;
   assign sbaddress_o = sbaddress_i + addr_incr;
@@ -134,37 +134,18 @@ module dm_sba #(
         if (gnt) state_d = dm::WaitWrite;
       end
 
-      dm::WaitRead: begin
+      dm::WaitRead, dm::WaitWrite: begin
         if (sbdata_valid_o) begin
           state_d = dm::Idle;
-          // auto-increment address
-          addr_incr_en = sbautoincrement_i;
-          // check whether an "other" error has been encountered.
           if (master_r_other_err_i) begin
             sberror_valid_o = 1'b1;
             sberror_o = 3'd7;
-          // check whether there was a bus error (== bad address).
           end else if (master_r_err_i) begin
             sberror_valid_o = 1'b1;
             sberror_o = 3'd2;
           end
-        end
-      end
-
-      dm::WaitWrite: begin
-        if (sbdata_valid_o) begin
-          state_d = dm::Idle;
-          // auto-increment address
-          addr_incr_en = sbautoincrement_i;
-          // check whether an "other" error has been encountered.
-          if (master_r_other_err_i) begin
-            sberror_valid_o = 1'b1;
-            sberror_o = 3'd7;
-          // check whether there was a bus error (== bad address).
-          end else if (master_r_err_i) begin
-            sberror_valid_o = 1'b1;
-            sberror_o = 3'd2;
-          end
+          // Only reads triggered by sbdata0 increment even on a bus error (Debug 0.13.2 §3.12.23).
+          addr_incr_en = sbautoincrement_i && (read_on_data_q || !sberror_valid_o);
         end
       end
 
@@ -192,8 +173,10 @@ module dm_sba #(
   always_ff @(posedge clk_i or negedge rst_ni) begin : p_regs
     if (!rst_ni) begin
       state_q <= dm::Idle;
+      read_on_data_q <= 1'b0;
     end else begin
       state_q <= state_d;
+      if (state_q == dm::Idle) read_on_data_q <= sbdata_read_valid_i;
     end
   end
 
@@ -206,6 +189,7 @@ module dm_sba #(
   assign master_be_o     = be[BusWidth/8-1:0];
   assign gnt             = master_gnt_i;
   assign sbdata_valid_o  = master_r_valid_i;
-  assign sbdata_o        = master_r_rdata_i[BusWidth-1:0] >> (8 * be_idx_masked);
+  assign sbdata_o        = state_q == dm::WaitRead && !sberror_valid_o ?
+                           master_r_rdata_i >> (8 * be_idx_masked) : sbdata_i;
 
 endmodule : dm_sba

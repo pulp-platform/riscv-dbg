@@ -32,3 +32,5 @@ for test_case in "${TEST_CASES[@]}"; do
     -GAarSize="${aar_size}" \
     -GExpectSupported="${expect_supported}"
 done
+
+"${ROOT}/ci/run-single-top-verilator.sh" "${BUILD_DIR}/sba" tb_dm_top_sba

@@ -51,6 +51,7 @@ sources:
   - target: dm_mem_test
     files:
     - tb/dm_mem/tb_dm_mem.sv
+    - tb/dm_top/tb_dm_top_sba.sv
 
   - target: multihart_resume_test
     files:
