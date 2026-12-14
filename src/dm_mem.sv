@@ -144,7 +144,9 @@ module dm_mem #(
   // reshape progbuf
   assign progbuf = progbuf_i;
 
-  typedef enum logic [1:0] { Idle, Go, CmdExecuting } state_e;
+  typedef enum logic [2:0] {
+    Idle, Go, CmdExecuting, GoProgBuf, ProgBufExecuting, CmdException
+  } state_e;
   state_e state_d, state_q;
 
   // hart ctrl queue
@@ -162,7 +164,7 @@ module dm_mem #(
         if (cmd_valid_i && halted_q_aligned[hartsel] &&
             !resumereq_aligned[hartsel] && !unsupported_command) begin
           // give the go signal
-          state_d = Go;
+          state_d = !ac_ar.transfer && ac_ar.postexec ? GoProgBuf : Go;
           cmd_hartsel_d = hartsel;
         end else if (cmd_valid_i) begin
           // hart must be halted for all requests
@@ -171,22 +173,17 @@ module dm_mem #(
         end
       end
 
-      Go: begin
-        // we are already busy here since we scheduled the execution of a program
-        cmdbusy_o = 1'b1;
-        go        = 1'b1;
-        // the thread is now executing the command, track its state
-        if (going) begin
-            state_d = CmdExecuting;
-        end
+      Go, GoProgBuf: begin
+        go = 1'b1;
+        if (going) state_d = (state_q == Go) ? CmdExecuting : ProgBufExecuting;
       end
 
-      CmdExecuting: begin
-        cmdbusy_o = 1'b1;
-        go        = 1'b0;
-        // wait until the hart has halted again
-        if (halted_aligned[cmd_hartsel_q]) begin
-          state_d = Idle;
+      CmdExecuting, ProgBufExecuting, CmdException: begin
+        // A successful transfer returns through the ROM before starting the program buffer.
+        if (exception) begin
+          state_d = CmdException;
+        end else if (halted_aligned[cmd_hartsel_q]) begin
+          state_d = (state_q == CmdExecuting && ac_ar.postexec) ? GoProgBuf : Idle;
         end
       end
 
@@ -318,10 +315,7 @@ module dm_mem #(
 
             // there is a command active so jump there
             if (cmdbusy_o) begin
-              // transfer not set is shortcut to the program buffer if postexec is set
-              // keep this statement narrow to not catch invalid commands
-              if (cmd_i.cmdtype == dm::AccessRegister &&
-                  !ac_ar.transfer && ac_ar.postexec) begin
+              if (state_q inside {GoProgBuf, ProgBufExecuting}) begin
                 rdata_d = {32'b0, dm::jal('0, 21'(ProgBufBaseAddr)-21'(WhereToAddr))};
               // this is a legit abstract cmd -> execute it
               end else begin
@@ -477,15 +471,6 @@ module dm_mem #(
             abstract_cmd[3][63:32] = dm::csrr(dm::CSR_DSCRATCH0, 5'd8);
           end
         end
-
-        // Check whether we need to execute the program buffer. When we
-        // get an unsupported command we really should abort instead of
-        // still trying to execute the program buffer, makes it easier
-        // for the debugger to recover
-        if (ac_ar.postexec && !unsupported_command) begin
-          // issue a nop, we will automatically run into the program buffer
-          abstract_cmd[4][63:32] = dm::nop();
-        end
       end
       // not supported at the moment
       // dm::QuickAccess:;
@@ -498,7 +483,14 @@ module dm_mem #(
   end
 
   logic [63:0] rom_addr;
-  assign rom_addr = 64'(addr_i);
+  always_comb begin
+    rom_addr = 64'(addr_i);
+    // Select the handler before Go so the Going store never changes the instruction stream.
+    if (state_q inside {GoProgBuf, ProgBufExecuting} &&
+        addr_i[DbgAddressBits-1:0] == dm::ExceptionAddress[11:0]) begin
+      rom_addr = dm::ExceptionAddress + 8;
+    end
+  end
 
   // Depending on whether the debug module is located
   // at the zero page we can instantiate a simplified version
