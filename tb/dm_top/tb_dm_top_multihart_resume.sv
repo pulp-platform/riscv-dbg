@@ -12,6 +12,8 @@
 module tb_dm_top_multihart_resume #(
   parameter int unsigned NrHarts = 3,
   parameter int unsigned BusWidth = 32,
+  // Present debug-memory reads with the byte offset cleared, as word-aligned hosts do
+  parameter bit WordAlignedAddr = 1'b0,
   parameter logic [NrHarts-1:0] SelectableHarts =
       (NrHarts == 3) ? NrHarts'(3'b101) : '1
 );
@@ -25,6 +27,8 @@ module tb_dm_top_multihart_resume #(
   localparam int unsigned HartSelLen = (NrHarts == 1) ? 1 : $clog2(NrHarts);
   localparam int unsigned InvalidDebugHart = 2**HartSelLen;
   localparam int unsigned HartsPerFlagWord = BusWidth / 8;
+  localparam logic [BusWidth-1:0] ReadAddrMask =
+      WordAlignedAddr ? {BusWidth{1'b1}} << $clog2(BusWidth / 8) : {BusWidth{1'b1}};
   localparam logic [BusWidth-1:0] InactiveUpperWdata = BusWidth'(64'hdead_beef_0000_0000);
 
   logic clk, rst_n;
@@ -370,7 +374,7 @@ module tb_dm_top_multihart_resume #(
     @(negedge clk);
     slave_we    = 1'b0;
     slave_req   = 1'b1;
-    slave_addr  = BusWidth'(address);
+    slave_addr  = BusWidth'(address) & ReadAddrMask;
     slave_wdata = '0;
     slave_be    = '0;
     @(posedge clk);

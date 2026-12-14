@@ -116,13 +116,11 @@ module dm_mem #(
   logic [HartSelLen-1:0] cmd_hartsel_d, cmd_hartsel_q;
   logic                  wdata_hartsel_valid;
   logic [DbgAddressBits-1:0] flags_hart_idx;
-  logic [HartSelLen-1:0] flags_hart;
 
   assign hartsel             = hartsel_i[HartSelLen-1:0];
   assign wdata_hartsel       = wdata_i[HartSelLen-1:0];
   assign wdata_hartsel_valid = wdata_i[31:0] <= 32'(NrHarts - 1);
-  assign flags_hart_idx      = addr_i[DbgAddressBits-1:0] - FlagsBaseAddr;
-  assign flags_hart          = HartSelLen'(flags_hart_idx);
+  assign flags_hart_idx      = {addr_i[DbgAddressBits-1:3], 3'b0} - FlagsBaseAddr;
 
   logic [NrHartsAligned-1:0] resumereq_aligned, halted_q_aligned, halted_aligned;
 
@@ -350,13 +348,17 @@ module dm_mem #(
           end
           // harts are polling for flags here
           [FlagsBaseAddr:FlagsEndAddr]: begin
-            // Route resume by flag address and go to the active command hart
-            if (20'(flags_hart_idx) <= 20'(NrHarts - 1)) begin
-              rdata[addr_i[2:0]] = {
-                6'b0,
-                resumereq_aligned[flags_hart] && dmactive_i && !ndmreset_i,
-                go && dmactive_i && flags_hart == cmd_hartsel_q
-              };
+            // Fill every byte lane, as hosts may present word-aligned addresses with byte enables
+            for (int unsigned lane = 0; lane < 8; lane++) begin
+              logic [HartSelLen-1:0] flags_hart;
+              flags_hart = HartSelLen'(flags_hart_idx + DbgAddressBits'(lane));
+              if (32'(flags_hart_idx) + lane <= NrHarts - 1) begin
+                rdata[lane] = {
+                  6'b0,
+                  resumereq_aligned[flags_hart] && dmactive_i && !ndmreset_i,
+                  go && dmactive_i && flags_hart == cmd_hartsel_q
+                };
+              end
             end
             rdata_d = rdata;
           end
