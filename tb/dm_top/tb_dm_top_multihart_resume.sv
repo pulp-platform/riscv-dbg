@@ -159,7 +159,7 @@ module tb_dm_top_multihart_resume #(
     input int unsigned command_hart,
     input bit          expect_resume_rejection = 1'b0
   );
-    logic [BusWidth-1:0] flags_data;
+    logic [BusWidth-1:0] flags_data, prefetched, fetched;
     logic [31:0] abstractcs_data;
     dm::abstractcs_t abstractcs;
     dm::ac_ar_cmd_t access_register;
@@ -202,7 +202,13 @@ module tb_dm_top_multihart_resume #(
     if (flags_data[(command_hart % HartsPerFlagWord) * 8] !== 1'b1) begin
       $fatal(1, "Go flag[%0d] was not asserted (data=%08x)", command_hart, flags_data);
     end
+    // A hart may prefetch WhereTo before the Going store reaches the DM.
+    read_debug_memory(12'h300, prefetched);
     write_debug_memory(GoingAddr, 0);
+    read_debug_memory(12'h300, fetched);
+    if (prefetched[31:0] !== dm::jal('0, 21'h38) || fetched !== prefetched) begin
+      $fatal(1, "WhereTo changed across Going: %h -> %h", prefetched, fetched);
+    end
     read_dmi(8'(dm::AbstractCS), abstractcs_data);
     abstractcs = dm::abstractcs_t'(abstractcs_data);
     if (!abstractcs.busy) begin
