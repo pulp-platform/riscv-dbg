@@ -12,12 +12,14 @@
 module tb_dm_mem #(
   parameter int unsigned BusWidth               = 32,
   parameter int unsigned MaxRegisterAccessWidth = BusWidth,
+  parameter int unsigned DmBaseAddress          = 0,
   parameter int unsigned HartSel                = 0,
   parameter int unsigned AarSize                = 2,
   parameter bit          ExpectSupported        = 1'b1
 );
 
   localparam int unsigned NrHarts = 2;
+  localparam logic [4:0] LoadBaseAddr = DmBaseAddress == 0 ? 5'd0 : 5'd10;
 
   localparam logic [11:0] HaltedAddr      = 12'h100;
   localparam logic [11:0] AbstractCmdAddr = dm::DataAddr - 4 * dm::ProgBufSize - 4 * 10 + 16;
@@ -55,6 +57,7 @@ module tb_dm_mem #(
   dm_mem #(
     .NrHarts                ( NrHarts                ),
     .BusWidth               ( BusWidth               ),
+    .DmBaseAddress          ( DmBaseAddress          ),
     .MaxRegisterAccessWidth ( MaxRegisterAccessWidth )
   ) i_dm_mem (
     .clk_i                ( clk                    ),
@@ -169,8 +172,8 @@ module tb_dm_mem #(
 
     read_debug_memory(AbstractCmdAddr, read_data);
     expected_instruction = write_register_value ?
-        dm::load(3'(AarSize), 5'd1, 5'd0, dm::DataAddr) :
-        dm::store(3'(AarSize), 5'd1, 5'd0, dm::DataAddr);
+        dm::load(3'(AarSize), 5'd1, LoadBaseAddr, dm::DataAddr) :
+        dm::store(3'(AarSize), 5'd1, LoadBaseAddr, dm::DataAddr);
     if (read_data[31:0] !== expected_instruction) begin
       $fatal(1, "generated instruction %08x does not match expected %08x for write=%0b",
              read_data[31:0], expected_instruction, write_register_value);
@@ -178,11 +181,12 @@ module tb_dm_mem #(
   endtask
 
   task automatic check_unsupported(input logic [2:0] size, input logic [15:0] regno,
-                                   input bit postincrement);
+                                   input bit postincrement, input bit write = 1'b0);
     access_register = '0;
     access_register.transfer = 1'b1;
     access_register.aarsize = size;
     access_register.regno = regno;
+    access_register.write = write;
     access_register.aarpostincrement = postincrement;
     @(negedge clk);
     cmd_valid = 1'b1;
@@ -279,6 +283,12 @@ module tb_dm_mem #(
     check_unsupported(3'd2, 16'h1040, 1'b0);
     check_unsupported(3'd2, 16'h2000, 1'b0);
     check_unsupported(3'd2, 16'h1001, 1'b1);
+    check_unsupported(3'd2, 16'h07b2, 1'b0);
+    check_unsupported(3'd2, 16'h07b2, 1'b0, 1'b1);
+    if (DmBaseAddress != 0) begin
+      check_unsupported(3'd2, 16'h07b3, 1'b0);
+      check_unsupported(3'd2, 16'h07b3, 1'b0, 1'b1);
+    end
     check_no_transfer(1'b0);
     check_no_transfer(1'b1);
 
