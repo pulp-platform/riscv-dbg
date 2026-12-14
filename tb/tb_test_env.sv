@@ -122,7 +122,7 @@ module tb_test_env #(
         .mtvec_addr_i           ( 32'h00000000          ),
         .dm_halt_addr_i         ( 32'h1A110800          ),
         .hart_id_i              ( CoreMhartId          ),
-        .dm_exception_addr_i    ( 32'h00000000          ),
+        .dm_exception_addr_i    ( 32'h1A110810          ),
 
         .instr_addr_o           ( instr_addr            ),
         .instr_req_o            ( instr_req             ),
