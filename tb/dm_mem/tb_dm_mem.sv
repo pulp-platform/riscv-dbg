@@ -30,7 +30,7 @@ module tb_dm_mem #(
   logic [NrHarts-1:0]               halted;
   logic [dm::ProgBufSize-1:0][31:0] progbuf;
   logic [dm::DataCount-1:0][31:0]   data_in, data_out;
-  logic                             data_valid, cmd_valid, cmderror_valid;
+  logic                             data_valid, cmd_valid, cmderror_valid, cmdbusy;
   dm::command_t                     command;
   dm::ac_ar_cmd_t                   access_register;
   dm::cmderr_e                      cmderror;
@@ -76,7 +76,7 @@ module tb_dm_mem #(
     .cmd_i                ( command                ),
     .cmderror_valid_o     ( cmderror_valid         ),
     .cmderror_o           ( cmderror               ),
-    .cmdbusy_o            (                        ),
+    .cmdbusy_o            ( cmdbusy                ),
     .req_i                ( req                    ),
     .we_i                 ( we                     ),
     .addr_i               ( addr                   ),
@@ -190,7 +190,9 @@ module tb_dm_mem #(
     if (!cmderror_valid || cmderror != dm::CmdErrNotSupported) begin
       $fatal(1, "command %08x was not rejected as unsupported", command);
     end
+    @(negedge clk);
     cmd_valid = 1'b0;
+    if (cmdbusy !== 1'b0) $fatal(1, "unsupported command %08x started", command);
   endtask
 
   task automatic check_no_transfer(input bit postexec);
