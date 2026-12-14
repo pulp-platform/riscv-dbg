@@ -112,13 +112,15 @@ module tb_dm_mem #(
 
   task automatic write_debug_memory(
     input logic [11:0]         write_addr,
-    input logic [BusWidth-1:0] write_data
+    input logic [BusWidth-1:0] write_data,
+    input logic [BusWidth/8-1:0] byte_enable = '1
   );
     bit writes_data_register;
 
     writes_data_register = write_addr inside {[dm::DataAddr:DataEndAddr]};
     @(negedge clk);
     start_debug_memory_access(1'b1, write_addr, write_data);
+    be = byte_enable;
     #1ns;
     if (data_valid !== writes_data_register) begin
       $fatal(1, "write to %03x produced data_valid=%0b, expected %0b",
@@ -227,6 +229,14 @@ module tb_dm_mem #(
 
     if (!halted[HartSel]) begin
       $fatal(1, "failed to halt hart %0d", HartSel);
+    end
+
+    if (BusWidth == 64) begin
+      write_debug_memory(dm::DataAddr, BusWidth'(64'h1111_2222_3333_4444));
+      write_debug_memory(dm::DataAddr + 4, BusWidth'(64'h5566_7788_0000_0000), (BusWidth/8)'(8'hf0));
+      if (data_in !== 64'h5566_7788_3333_4444) $fatal(1, "data1 write returned %h", data_in);
+      write_debug_memory(dm::DataAddr, BusWidth'(64'hdead_beef_0000_0000), (BusWidth/8)'(8'h50));
+      if (data_in !== 64'h55ad_77ef_3333_4444) $fatal(1, "masked write returned %h", data_in);
     end
 
     check_access_register(1'b0);

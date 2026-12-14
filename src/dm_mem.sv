@@ -233,6 +233,8 @@ module dm_mem #(
     data_reg_idx = DataIndexWidth'(
         addr_i[DbgAddressBits-1:2] - DataBaseAddr[DbgAddressBits-1:2]
     );
+    // On a 64-bit bus the byte enables select the word within the beat.
+    if (BusWidth == 64) data_reg_idx[0] = 1'b0;
     data_valid_o = 1'b0;
 
     if (req_i && we_i) begin
