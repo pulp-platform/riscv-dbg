@@ -609,6 +609,11 @@ module dm_csrs #(
       resume_pending_d[dmcontrol_write_hart] = 1'b1;
     end
 
+    // A resume request belongs to the debug entry that ended at reset.
+    if (dmcontrol_q.ndmreset || dmcontrol_d.ndmreset) begin
+      resume_pending_d = '0;
+    end
+
     // Deactivating the debug module clears all pending actions
     if (dmcontrol_write_accepted && !dmcontrol_write_dmactive) begin
       haltreq_d = '0;

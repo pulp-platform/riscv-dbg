@@ -765,7 +765,7 @@ module tb_dm_top_multihart_resume #(
         $fatal(1, "debug module did not reactivate");
       end
 
-      // Keep an unavailable request outstanding across ndmreset
+      // Reset cancels pending resumes without clearing completed acknowledgements.
       write_debug_memory(HaltedAddr, 0);
       write_debug_memory(ResumingAddr, 0);
       expect_resume_ack(0, 1'b1);
@@ -782,10 +782,8 @@ module tb_dm_top_multihart_resume #(
       expect_halted(HartTwo, 1'b0);
       expect_resume_ack(0, 1'b1);
       expect_resume_ack(HartTwo, 1'b0);
-      expect_resume_request(HartTwo, 1'b1);
+      expect_resume_request(HartTwo, 1'b0);
 
-      // The unavailable request remains pending after reset while another hart
-      // executes an access register command
       write_dmcontrol(20'(HartTwo), 1'b0, 1'b0);
       if (ndmreset) begin
         $fatal(1, "ndmreset did not deassert");
@@ -802,7 +800,9 @@ module tb_dm_top_multihart_resume #(
       write_debug_memory(HaltedAddr, 0);
       execute_access_register_command(0);
       unavailable_i[HartTwo] = 1'b0;
-      expect_resume_request(HartTwo, 1'b1);
+      write_debug_memory(HaltedAddr, HartTwo);
+      expect_resume_flag(HartTwo, 1'b0);
+      execute_access_register_command(HartTwo);
     end else if (NrHarts == 1) begin
       // The singleton case still exercises stale-ack clearing and normal
       // request completion before checking ndmreset acknowledgement retention
@@ -837,6 +837,21 @@ module tb_dm_top_multihart_resume #(
       end
       expect_halted_vector('0);
       expect_resume_ack_vector('1);
+
+      // A resume on reset release must ignore the previous halted state.
+      write_debug_memory(HaltedAddr, 0);
+      @(negedge clk);
+      dmi_req_valid = 1'b1;
+      dmi_req.op = dm::DTM_WRITE;
+      dmi_req.addr = 7'(dm::DMControl);
+      dmi_req.data = 32'h0000_0003;
+      @(negedge clk);
+      if (!ndmreset || !dmi_req_ready) $fatal(1, "could not release reset on the next cycle");
+      dmi_req.data = 32'h4000_0001;
+      @(negedge clk);
+      dmi_req_valid = 1'b0;
+      if (ndmreset) $fatal(1, "ndmreset did not deassert");
+      expect_resume_request(0, 1'b0);
 
       // The DMI helpers require successful responses even when the DM reports a conflict.
       begin
@@ -999,9 +1014,10 @@ module tb_dm_top_multihart_resume #(
       end
       write_debug_memory(HaltedAddr, 0);
       execute_access_register_command(0);
-      expect_resume_flag(LastHart, 1'b1);
-      expect_resume_request(LastHart, 1'b1);
+      expect_resume_request(LastHart, 1'b0);
       unavailable_i[LastHart] = 1'b0;
+      write_debug_memory(HaltedAddr, LastHart);
+      expect_resume_flag(LastHart, 1'b0);
     end else begin
       $fatal(1, "unsupported NrHarts=%0d", NrHarts);
     end
