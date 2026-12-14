@@ -22,6 +22,9 @@ readonly TEST_CASES=(
   "bus64_max64_aar64 64 64 1 3 1"
 )
 
+"${ROOT}/ci/run-single-top-verilator.sh" \
+  "${BUILD_DIR}/two-scratch" tb_dm_mem -GDmBaseAddress=4096
+
 for test_case in "${TEST_CASES[@]}"; do
   read -r name bus_width max_access_width hart_sel aar_size expect_supported <<< "${test_case}"
   "${ROOT}/ci/run-single-top-verilator.sh" \
