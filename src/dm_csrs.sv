@@ -610,7 +610,7 @@ module dm_csrs #(
     end
 
     // A resume request belongs to the debug entry that ended at reset.
-    if (dmcontrol_d.ndmreset) begin
+    if (dmcontrol_q.ndmreset || dmcontrol_d.ndmreset) begin
       resume_pending_d = '0;
     end
 

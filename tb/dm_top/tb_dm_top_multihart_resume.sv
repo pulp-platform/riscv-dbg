@@ -838,6 +838,21 @@ module tb_dm_top_multihart_resume #(
       expect_halted_vector('0);
       expect_resume_ack_vector('1);
 
+      // A resume on reset release must ignore the previous halted state.
+      write_debug_memory(HaltedAddr, 0);
+      @(negedge clk);
+      dmi_req_valid = 1'b1;
+      dmi_req.op = dm::DTM_WRITE;
+      dmi_req.addr = 7'(dm::DMControl);
+      dmi_req.data = 32'h0000_0003;
+      @(negedge clk);
+      if (!ndmreset || !dmi_req_ready) $fatal(1, "could not release reset on the next cycle");
+      dmi_req.data = 32'h4000_0001;
+      @(negedge clk);
+      dmi_req_valid = 1'b0;
+      if (ndmreset) $fatal(1, "ndmreset did not deassert");
+      expect_resume_request(0, 1'b0);
+
       // The DMI helpers require successful responses even when the DM reports a conflict.
       begin
         dm::abstractcs_t abstractcs;
