@@ -38,7 +38,7 @@ module tb_test_env #(
     localparam int unsigned NrHarts = 1;
     localparam logic [NrHarts-1:0] SelectableHarts = 1 << CoreMhartId;
     localparam dm::hartinfo_t HartInfo =
-        {8'h0, 4'h2, 3'b0, 1'b1, dm::DataCount, dm::DataAddr};
+        {8'h0, 4'h2, 3'b0, 1'b1, 4'h0, 12'h0};
 
     // signals connecting core to memory
     logic                        instr_req;

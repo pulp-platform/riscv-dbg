@@ -140,7 +140,7 @@ In addition to these parameters, additional configuration is provided through to
 
 Signal Name | Data Type  | Width   | Description
 ----------- | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-hartinfo    | hartinfo_t | NrHarts | Value of the hartinfo DM register, see the RISC-V Debug Specification v0.13, Section 3.14.2 for details. **nscratch**: Number of debug scratch registers. Set to 1 when `DmBaseAddress` is 0 and 2 otherwise. **dataaccess**: Must be set to 1. (The data registers are shadowed in the hart's memory.) **datasize**: Must be set to `dm::DataCount`. **dataaddr**: Must be set to `dm::DataAddr` (0x380).
+hartinfo    | hartinfo_t | NrHarts | Value of the hartinfo DM register, see the RISC-V Debug Specification v0.13, Section 3.14.2 for details. **nscratch**: Number of debug scratch registers. Set to 1 when `DmBaseAddress` is 0 and 2 otherwise. **dataaccess**: Set to 1 for memory access. **datasize**: Set to `dm::DataCount` only if the hart can access the data registers at a signed 12-bit offset from x0. Otherwise set to 0. **dataaddr**: Use that offset, for example `dm::DataAddr` (0x380) when `DmBaseAddress` is 0. A nonzero base may require an address alias.
 
 **SystemVerilog definition of the hartinfo_t structure**
 
