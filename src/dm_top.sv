@@ -218,6 +218,7 @@ module dm_top #(
     .debug_req_o,
     .ndmreset_i              ( ndmreset              ),
     .hartsel_i               ( hartsel               ),
+    .unavailable_i,
     .haltreq_i               ( haltreq               ),
     .resumereq_i             ( resumereq             ),
     .clear_resumeack_i       ( clear_resumeack       ),

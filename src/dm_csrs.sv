@@ -115,7 +115,7 @@ module dm_csrs #(
     halted              = '0;
     haltsum0            = '0;
     hartsel_idx0        = hartsel_o[19:5];
-    halted[NrHarts-1:0] = halted_i;
+    halted[NrHarts-1:0] = halted_i & ~unavailable_i & SelectableHarts;
     halted_reshaped0    = halted;
     if (hartsel_idx0 < 15'((NrHarts-1)/2**5+1)) begin
       haltsum0 = halted_reshaped0[hartsel_idx0];
@@ -167,18 +167,21 @@ module dm_csrs #(
 
 
   dm::dmstatus_t      dmstatus;
-  dm::dmcontrol_t     dmcontrol_d, dmcontrol_q, dmcontrol_read;
+  dm::dmcontrol_t     dmcontrol_d, dmcontrol_q;
   dm::abstractcs_t    abstractcs;
   dm::cmderr_e        cmderr_d, cmderr_q;
   dm::command_t       command_d, command_q;
   logic               cmd_valid_d, cmd_valid_q;
+  logic               cmdbusy;
   dm::abstractauto_t  abstractauto_d, abstractauto_q;
   dm::sbcs_t          sbcs_d, sbcs_q;
   dm::sbcs_t          sbcs_rdata;
+  logic               sbreset, sbdrain_d, sbdrain_q;
   logic [63:0]        sbaddr_d, sbaddr_q;
   logic [63:0]        sbdata_d, sbdata_q;
 
   logic [NrHarts-1:0] havereset_d, havereset_q;
+  logic [NrHarts-1:0] haltreq_d, haltreq_q;
   logic [NrHarts-1:0] resume_pending_d, resume_pending_q;
   // program buffer
   logic [dm::ProgBufSize-1:0][31:0] progbuf_d, progbuf_q;
@@ -207,7 +210,7 @@ module dm_csrs #(
   logic [NrHartsAligned-1:0] havereset_q_aligned, resumeack_aligned, unavailable_aligned,
                              halted_aligned;
   assign resumeack_aligned   = NrHartsAligned'(resumeack_i);
-  assign unavailable_aligned = NrHartsAligned'(unavailable_i);
+  assign unavailable_aligned = NrHartsAligned'(unavailable_i) | ~NrHartsAligned'(SelectableHarts);
   assign halted_aligned      = NrHartsAligned'(halted_i);
 
   assign havereset_q_aligned = NrHartsAligned'(havereset_q);
@@ -238,6 +241,8 @@ module dm_csrs #(
   // types instead.
   assign autoexecdata_idx = 4'({dm_csr_addr} - {dm::Data0});
 
+  assign cmdbusy = cmd_valid_q || cmdbusy_i;
+
   assign dmcontrol_write_hartsel = {dmi_req_i.data[15:6], dmi_req_i.data[25:16]}
                                    & HartSelMask;
   assign dmcontrol_write_hart = dmcontrol_write_hartsel[HartSelLen-1:0];
@@ -245,7 +250,7 @@ module dm_csrs #(
   assign dmcontrol_write_accepted = dmi_req_ready_o && dmi_req_valid_i &&
                                     dtm_op == dm::DTM_WRITE &&
                                     dm_csr_addr == dm::DMControl;
-  assign dmcontrol_write_resumereq = dmcontrol_write_accepted && !cmdbusy_i && dmi_req_i.data[30];
+  assign dmcontrol_write_resumereq = dmcontrol_write_accepted && !cmdbusy && dmi_req_i.data[30];
   assign dmcontrol_write_haltreq = dmi_req_i.data[31];
   assign dmcontrol_write_dmactive = dmi_req_i.data[0];
 
@@ -275,27 +280,25 @@ module dm_csrs #(
     dmstatus.allresumeack = resumeack_aligned[selected_hart];
     dmstatus.anyresumeack = resumeack_aligned[selected_hart];
 
-    dmstatus.allunavail   = unavailable_aligned[selected_hart];
-    dmstatus.anyunavail   = unavailable_aligned[selected_hart];
-
-    // as soon as we are out of the legal Hart region tell the debugger
-    // that there are only non-existent harts
-    dmstatus.allnonexistent = logic'(32'(hartsel_o) > (NrHarts - 1));
-    dmstatus.anynonexistent = logic'(32'(hartsel_o) > (NrHarts - 1));
-
-    // We are not allowed to be in multiple states at once. This is a to
-    // make the running/halted and unavailable states exclusive.
-    dmstatus.allhalted    = halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
-    dmstatus.anyhalted    = halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
-
-    dmstatus.allrunning   = ~halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
-    dmstatus.anyrunning   = ~halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
+    if (!selected_hart_valid) begin
+      dmstatus.allnonexistent = 1'b1;
+      dmstatus.anynonexistent = 1'b1;
+    end else if (unavailable_aligned[selected_hart]) begin
+      dmstatus.allunavail = 1'b1;
+      dmstatus.anyunavail = 1'b1;
+    end else if (halted_aligned[selected_hart]) begin
+      dmstatus.allhalted = 1'b1;
+      dmstatus.anyhalted = 1'b1;
+    end else begin
+      dmstatus.allrunning = 1'b1;
+      dmstatus.anyrunning = 1'b1;
+    end
 
     // abstractcs
     abstractcs = '0;
     abstractcs.datacount = dm::DataCount;
     abstractcs.progbufsize = dm::ProgBufSize;
-    abstractcs.busy = cmdbusy_i;
+    abstractcs.busy = cmdbusy;
     abstractcs.cmderr = cmderr_q;
 
     // abstractautoexec
@@ -305,9 +308,7 @@ module dm_csrs #(
     // default assignments
     havereset_d         = havereset_q;
     dmcontrol_d         = dmcontrol_q;
-    dmcontrol_read      = dmcontrol_q;
-    dmcontrol_read.haltreq   = 1'b0;
-    dmcontrol_read.resumereq = 1'b0;
+    haltreq_d           = haltreq_q;
     resume_pending_d     = resume_pending_q;
     // Acknowledgements retire only the corresponding pending actions
     resume_pending_d    &= ~resumeack_i;
@@ -320,6 +321,7 @@ module dm_csrs #(
     sbdata_d            = sbdata_q;
 
     resp_queue_inp.data     = 32'h0;
+    // Register conflicts complete on DMI and set cmderr or sbbusyerror.
     resp_queue_inp.resp     = dm::DTM_SUCCESS;
     cmd_valid_d             = 1'b0;
     sbaddress_write_valid_o = 1'b0;
@@ -334,19 +336,18 @@ module dm_csrs #(
       unique case (dm_csr_addr) inside
         [(dm::Data0):DataEnd]: begin
           resp_queue_inp.data = data_q[DataIndexWidth'(autoexecdata_idx)];
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             // check whether we need to re-execute the command (just give a cmd_valid)
             if (cmderr_q == dm::CmdErrNone)
               cmd_valid_d = abstractauto_q.autoexecdata[autoexecdata_idx];
           // An abstract command was executing while one of the data registers was read
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
           end
         end
-        dm::DMControl:    resp_queue_inp.data = dmcontrol_read;
+        dm::DMControl:    resp_queue_inp.data = dmcontrol_q;
         dm::DMStatus:     resp_queue_inp.data = dmstatus;
         dm::Hartinfo:     resp_queue_inp.data = hartinfo_aligned[selected_hart];
         dm::AbstractCS:   resp_queue_inp.data = abstractcs;
@@ -355,7 +356,7 @@ module dm_csrs #(
         dm::NextDM:       resp_queue_inp.data = next_dm_addr_i;
         [(dm::ProgBuf0):ProgBufEnd]: begin
           resp_queue_inp.data = progbuf_q[dmi_req_i.addr[$clog2(dm::ProgBufSize)-1:0]];
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             // check whether we need to re-execute the command (just give a cmd_valid)
             // range of autoexecprogbuf is 31:16
             if (cmderr_q == dm::CmdErrNone)
@@ -363,7 +364,6 @@ module dm_csrs #(
 
           // An abstract command was executing while one of the progbuf registers was read
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -377,19 +377,18 @@ module dm_csrs #(
           resp_queue_inp.data = sbcs_rdata;
         end
         dm::SBAddress0: begin
-          resp_queue_inp.data = sbaddr_q[31:0];
+          resp_queue_inp.data = sbdrain_q ? 32'b0 : sbaddr_q[31:0];
         end
         dm::SBAddress1: begin
           // sbaddress1 is present only if sbasize > 32
           if (BusWidth > 32) begin
-            resp_queue_inp.data = sbaddr_q[63:32];
+            resp_queue_inp.data = sbdrain_q ? 32'b0 : sbaddr_q[63:32];
           end
         end
         dm::SBData0: begin
           // access while the SBA was busy
           if (sbbusy_i || sbcs_q.sbbusyerror) begin
             sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbdata_read_valid_o = (sbcs_q.sberror == '0);
             resp_queue_inp.data = sbdata_q[31:0];
@@ -401,7 +400,6 @@ module dm_csrs #(
             // access while the SBA was busy
             if (sbbusy_i || sbcs_q.sbbusyerror) begin
               sbcs_d.sbbusyerror = 1'b1;
-              resp_queue_inp.resp = dm::DTM_BUSY;
             end else begin
               resp_queue_inp.data = sbdata_q[63:32];
             end
@@ -417,14 +415,13 @@ module dm_csrs #(
         [(dm::Data0):DataEnd]: begin
           if (dm::DataCount > 0) begin
             // attempts to write them while busy is set does not change their value
-            if (!cmdbusy_i) begin
+            if (!cmdbusy) begin
               data_d_dmi[dmi_req_i.addr[DataIndexWidth-1:0]] = dmi_req_i.data;
               // check whether we need to re-execute the command (just give a cmd_valid)
               if (cmderr_q == dm::CmdErrNone)
                 cmd_valid_d = abstractauto_q.autoexecdata[autoexecdata_idx];
             //An abstract command was executing while one of the data registers was written
             end else begin
-              resp_queue_inp.resp = dm::DTM_BUSY;
               if (cmderr_q == dm::CmdErrNone) begin
                 cmderr_d = dm::CmdErrBusy;
               end
@@ -432,15 +429,18 @@ module dm_csrs #(
           end
         end
         dm::DMControl: begin
-          if (cmdbusy_i) begin
+          if (cmdbusy) begin
             dmcontrol_d.ndmreset = dmi_req_i.data[1];
             dmcontrol_d.dmactive = dmi_req_i.data[0];
           end else begin
             dmcontrol_d = dmi_req_i.data;
           end
-          // clear the havreset of the selected hart
-          if (dmcontrol_d.ackhavereset && selected_hart_valid) begin
-            havereset_d[selected_hart] = 1'b0;
+          if (!cmdbusy && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
+              dmcontrol_write_hart_valid && SelectableHarts[dmcontrol_write_hart]) begin
+            haltreq_d[dmcontrol_write_hart] = dmcontrol_write_haltreq;
+            if (dmcontrol_d.ackhavereset) begin
+              havereset_d[dmcontrol_write_hart] = 1'b0;
+            end
           end
         end
         dm::DMStatus:; // write are ignored to R/O register
@@ -452,10 +452,9 @@ module dm_csrs #(
           // them. No abstract command is started until the value is
           // reset to 0.
           // reads during abstract command execution are not allowed
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             cmderr_d = dm::cmderr_e'(~dmi_req_i.data[10:8] & cmderr_q);
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -463,13 +462,12 @@ module dm_csrs #(
         end
         dm::Command: begin
           // writes are ignored if a command is already busy or if cmderr is non-zero
-          if (!cmdbusy_i && cmderr_q == dm::CmdErrNone) begin
+          if (!cmdbusy && cmderr_q == dm::CmdErrNone) begin
             cmd_valid_d = 1'b1;
             command_d = dm::command_t'(dmi_req_i.data);
           // if there was an attempted to write during a busy execution
           // and the cmderror field is zero set the busy error
-          end else if (cmdbusy_i) begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
+          end else if (cmdbusy) begin
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -478,12 +476,11 @@ module dm_csrs #(
         dm::NextDM:; // nextdm is R/O
         dm::AbstractAuto: begin
           // this field can only be written legally when there is no command executing
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             abstractauto_d                 = 32'h0;
             abstractauto_d.autoexecdata    = 12'(dmi_req_i.data[dm::DataCount-1:0]);
             abstractauto_d.autoexecprogbuf = 16'(dmi_req_i.data[dm::ProgBufSize-1+16:16]);
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -491,7 +488,7 @@ module dm_csrs #(
         end
         [(dm::ProgBuf0):ProgBufEnd]: begin
           // attempts to write them while busy is set does not change their value
-          if (!cmdbusy_i) begin
+          if (!cmdbusy) begin
             progbuf_d[dmi_req_i.addr[$clog2(dm::ProgBufSize)-1:0]] = dmi_req_i.data;
             // check whether we need to re-execute the command (just give a cmd_valid)
             // this should probably throw an error if executed during another command
@@ -501,7 +498,6 @@ module dm_csrs #(
               cmd_valid_d = abstractauto_q.autoexecprogbuf[{1'b1, dmi_req_i.addr[3:0]}];
           //An abstract command was executing while one of the progbuf registers was written
           end else begin
-            resp_queue_inp.resp = dm::DTM_BUSY;
             if (cmderr_q == dm::CmdErrNone) begin
               cmderr_d = dm::CmdErrBusy;
             end
@@ -511,7 +507,6 @@ module dm_csrs #(
           // access while the SBA was busy
           if (sbbusy_i) begin
             sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbcs = dm::sbcs_t'(dmi_req_i.data);
             sbcs_d = sbcs;
@@ -524,7 +519,6 @@ module dm_csrs #(
           // access while the SBA was busy
           if (sbbusy_i || sbcs_q.sbbusyerror) begin
             sbcs_d.sbbusyerror = 1'b1;
-            resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbaddr_d[31:0] = dmi_req_i.data;
             sbaddress_write_valid_o = (sbcs_q.sberror == '0);
@@ -536,7 +530,6 @@ module dm_csrs #(
             // access while the SBA was busy
             if (sbbusy_i || sbcs_q.sbbusyerror) begin
               sbcs_d.sbbusyerror = 1'b1;
-              resp_queue_inp.resp = dm::DTM_BUSY;
             end else begin
               sbaddr_d[63:32] = dmi_req_i.data;
             end
@@ -546,7 +539,6 @@ module dm_csrs #(
           // access while the SBA was busy
           if (sbbusy_i || sbcs_q.sbbusyerror) begin
            sbcs_d.sbbusyerror = 1'b1;
-           resp_queue_inp.resp = dm::DTM_BUSY;
           end else begin
             sbdata_d[31:0] = dmi_req_i.data;
             sbdata_write_valid_o = (sbcs_q.sberror == '0);
@@ -558,7 +550,6 @@ module dm_csrs #(
             // access while the SBA was busy
             if (sbbusy_i || sbcs_q.sbbusyerror) begin
               sbcs_d.sbbusyerror = 1'b1;
-              resp_queue_inp.resp = dm::DTM_BUSY;
             end else begin
               sbdata_d[63:32] = dmi_req_i.data;
             end
@@ -579,13 +570,18 @@ module dm_csrs #(
     // -------------
     // System Bus
     // -------------
-    // set bus error
-    if (sberror_valid_i) begin
-      sbcs_d.sberror = sberror_i;
-    end
-    // update read data
-    if (sbdata_valid_i) begin
-      sbdata_d = 64'(sbdata_i);
+    // Hold the bus payload through grant and discard the response from the previous session.
+    sbreset = !dmcontrol_q.dmactive || !dmcontrol_d.dmactive;
+    sbdrain_d = (sbreset || sbdrain_q) && sbbusy_i &&
+                !sbdata_valid_i && !sberror_valid_i;
+    if (sbreset) sbcs_d = '0;
+    if (sbreset || sbdrain_q) begin
+      sbcs_d.sbaccess = sbdrain_d ? sbcs_q.sbaccess : 3'd2;
+      sbaddr_d = sbdrain_d ? sbaddr_q : '0;
+      sbdata_d = sbdrain_d ? sbdata_q : '0;
+    end else begin
+      if (sberror_valid_i) sbcs_d.sberror = sberror_i;
+      if (sbdata_valid_i) sbdata_d = 64'(sbdata_i);
     end
 
     // dmcontrol
@@ -599,7 +595,8 @@ module dm_csrs #(
     dmcontrol_d.zero0           = '0;
     // Non-writeable, clear only
     dmcontrol_d.ackhavereset    = 1'b0;
-    // resumereq is W1/read-zero and is represented by the per-hart pending vector
+    // Both request fields read as zero and are retained per hart.
+    dmcontrol_d.haltreq   = 1'b0;
     dmcontrol_d.resumereq = 1'b0;
 
     // Set a request only for an effective, selectable hart that is halted when
@@ -614,18 +611,20 @@ module dm_csrs #(
 
     // Deactivating the debug module clears all pending actions
     if (dmcontrol_write_accepted && !dmcontrol_write_dmactive) begin
+      haltreq_d = '0;
       resume_pending_d = '0;
     end
     // WARL behavior of hartsel, depending on NrHarts.
     // If NrHarts = 1 this is just masked to all-zeros.
     {dmcontrol_d.hartselhi, dmcontrol_d.hartsello} &= HartSelMask;
-    sbcs_d.sbbusy               = sbbusy_i;
   end
 
   // The read-only sbcs fields are set on the read path, so they also read
   // correctly while dmactive = 0.
   always_comb begin : p_sbcs_rdata
     sbcs_rdata                  = sbcs_q;
+    sbcs_rdata.sbbusy           = dmcontrol_q.dmactive && sbbusy_i;
+    if (sbdrain_q) sbcs_rdata.sbaccess = 3'd2;
     sbcs_rdata.sbversion        = 3'd1;
     sbcs_rdata.zero0            = '0;
     sbcs_rdata.sbasize          = $bits(sbcs_rdata.sbasize)'(BusWidth);
@@ -639,16 +638,8 @@ module dm_csrs #(
   // Hart writes take precedence over DMI writes to the abstract data registers.
   assign data_d = data_valid_i ? data_i : data_d_dmi;
 
-  // output multiplexer
-  always_comb begin : p_outmux
-    // default assignment
-    haltreq_o = '0;
-    resumereq_o = resume_pending_q;
-    if (selected_hart_valid) begin
-      haltreq_o[selected_hart]   = dmcontrol_q.haltreq;
-    end
-  end
-
+  assign haltreq_o   = haltreq_q;
+  assign resumereq_o = resume_pending_q;
   assign dmactive_o  = dmcontrol_q.dmactive;
   assign cmd_o       = command_q;
   assign cmd_valid_o = cmd_valid_q;
@@ -690,11 +681,17 @@ module dm_csrs #(
       progbuf_q      <= '0;
       data_q         <= '0;
       sbcs_q         <= '{default: '0,  sbaccess: 3'd2};
+      sbdrain_q      <= '0;
       sbaddr_q       <= '0;
       sbdata_q       <= '0;
       havereset_q    <= '1;
+      haltreq_q      <= '0;
       resume_pending_q <= '0;
     end else begin
+      sbdrain_q      <= sbdrain_d;
+      sbcs_q         <= sbcs_d;
+      sbaddr_q       <= sbaddr_d;
+      sbdata_q       <= sbdata_d;
       havereset_q    <= SelectableHarts & havereset_d;
       // synchronous re-set of debug module, active-low, except for dmactive
       if (!dmcontrol_q.dmactive) begin
@@ -710,6 +707,7 @@ module dm_csrs #(
         dmcontrol_q.setresethaltreq  <= '0;
         dmcontrol_q.clrresethaltreq  <= '0;
         dmcontrol_q.ndmreset         <= '0;
+        haltreq_q                    <= '0;
         resume_pending_q             <= '0;
         // this is the only write-able bit during reset
         dmcontrol_q.dmactive         <= dmcontrol_d.dmactive;
@@ -719,11 +717,9 @@ module dm_csrs #(
         abstractauto_q               <= '0;
         progbuf_q                    <= '0;
         data_q                       <= '0;
-        sbcs_q                       <= '{default: '0,  sbaccess: 3'd2};
-        sbaddr_q                     <= '0;
-        sbdata_q                     <= '0;
       end else begin
         dmcontrol_q                  <= dmcontrol_d;
+        haltreq_q                    <= haltreq_d;
         resume_pending_q             <= SelectableHarts & resume_pending_d;
         cmderr_q                     <= cmderr_d;
         command_q                    <= command_d;
@@ -731,9 +727,6 @@ module dm_csrs #(
         abstractauto_q               <= abstractauto_d;
         progbuf_q                    <= progbuf_d;
         data_q                       <= data_d;
-        sbcs_q                       <= sbcs_d;
-        sbaddr_q                     <= sbaddr_d;
-        sbdata_q                     <= sbdata_d;
       end
     end
   end

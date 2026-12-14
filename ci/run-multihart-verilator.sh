@@ -30,3 +30,7 @@ readonly BUILD_DIR="${MULTIHART_BUILD_DIR:-${ROOT}/build/multihart-verilator}"
 "${ROOT}/ci/run-single-top-verilator.sh" \
   "${BUILD_DIR}/nine-hart" tb_dm_top_multihart_resume \
   -GNrHarts=9 -GBusWidth=64 -GSelectableHarts="9'b111111111"
+
+"${ROOT}/ci/run-single-top-verilator.sh" \
+  "${BUILD_DIR}/thirty-three-hart" tb_dm_top_multihart_resume \
+  -GNrHarts=33

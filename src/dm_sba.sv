@@ -113,12 +113,11 @@ module dm_sba #(
 
     unique case (state_q)
       dm::Idle: begin
-        // debugger requested a read
-        if (sbaddress_write_valid_i && sbreadonaddr_i)  state_d = dm::Read;
-        // debugger requested a write
-        if (sbdata_write_valid_i) state_d = dm::Write;
-        // perform another read
-        if (sbdata_read_valid_i && sbreadondata_i) state_d = dm::Read;
+        if (dmactive_i) begin
+          if (sbaddress_write_valid_i && sbreadonaddr_i) state_d = dm::Read;
+          if (sbdata_write_valid_i) state_d = dm::Write;
+          if (sbdata_read_valid_i && sbreadondata_i) state_d = dm::Read;
+        end
       end
 
       dm::Read: begin
