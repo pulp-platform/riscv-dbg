@@ -615,6 +615,7 @@ module dm_csrs #(
   always_comb begin : p_sbcs_rdata
     sbcs_rdata                  = sbcs_q;
     sbcs_rdata.sbversion        = 3'd1;
+    sbcs_rdata.zero0            = '0;
     sbcs_rdata.sbasize          = $bits(sbcs_rdata.sbasize)'(BusWidth);
     sbcs_rdata.sbaccess128      = logic'(BusWidth >= 32'd128);
     sbcs_rdata.sbaccess64       = logic'(BusWidth >= 32'd64);
