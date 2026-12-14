@@ -437,6 +437,10 @@ module tb_jtag_dmi;
         if (stage == 0) wait_request();
         else wait_count(0, a0 + 1);
         held_at = $time;
+        // IDCODE and DTMCS scans must leave a pending DMI operation alone.
+        identity();
+        scan_dtmcs(0, dtmcs);
+        check(dtmcs[11:10] === 0, "dtmcs_scan_busy", 64'(dtmcs[11:10]), 64'(0));
         scan_dmi(0, out);
         check(out[1:0] === 3, "early_capture_busy", 64'(out[1:0]), 64'(3));
         scan_dtmcs(0, dtmcs);
