@@ -448,7 +448,7 @@ The Debug Memory should only be accessible from the CPU if it is in debug mode.
 The Debug Module does not enforce this, so restricting access is the responsibility of the system.
 
 The hart must fetch the current contents of Debug Memory on each command.
-The DM sets the jump at `0x300` before asserting Go and keeps it stable across the Going store.
+The jump at `0x300` is valid when Go is asserted and remains stable across the Going store.
 Integrations must prevent stale instruction fetches across commands, for example by mapping Debug Memory as uncached.
 
 ### Debug Memory Map
