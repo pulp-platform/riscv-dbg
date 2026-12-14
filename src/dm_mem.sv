@@ -401,7 +401,9 @@ module dm_mem #(
       // --------------------
       dm::AccessRegister: begin
         if (ac_ar.aarpostincrement || (ac_ar.transfer &&
-            (ac_ar.aarsize < 3'd2 || 32'(ac_ar.aarsize) >= MaxAar || ac_ar.regno > 16'h103f))) begin
+            (ac_ar.aarsize < 3'd2 || 32'(ac_ar.aarsize) >= MaxAar || ac_ar.regno > 16'h103f ||
+             ac_ar.regno == 16'(dm::CSR_DSCRATCH0) ||
+             (HasSndScratch && ac_ar.regno == 16'(dm::CSR_DSCRATCH1))))) begin
           unsupported_command = 1'b1;
           abstract_cmd[0][31:0] = dm::ebreak();
         end else if (!ac_ar.transfer) begin
