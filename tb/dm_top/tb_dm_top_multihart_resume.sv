@@ -13,7 +13,7 @@ module tb_dm_top_multihart_resume #(
   parameter int unsigned NrHarts = 3,
   parameter int unsigned BusWidth = 32,
   parameter logic [NrHarts-1:0] SelectableHarts =
-      (NrHarts == 3) ? 3'b101 : {NrHarts{1'b1}}
+      (NrHarts == 3) ? NrHarts'(3'b101) : '1
 );
 
   localparam logic [11:0] HaltedAddr   = 12'h100;
@@ -29,7 +29,7 @@ module tb_dm_top_multihart_resume #(
 
   logic clk, rst_n;
 
-  logic ndmreset, dmactive;
+  logic ndmreset, ndmreset_ack, dmactive;
 
   logic        slave_req, slave_we;
   logic [BusWidth-1:0] slave_addr, slave_wdata;
@@ -56,7 +56,7 @@ module tb_dm_top_multihart_resume #(
     .next_dm_addr_i         ( '0              ),
     .testmode_i             ( 1'b0            ),
     .ndmreset_o             ( ndmreset        ),
-    .ndmreset_ack_i         ( 1'b0            ),
+    .ndmreset_ack_i         ( ndmreset_ack    ),
     .dmactive_o             ( dmactive        ),
     .debug_req_o            (                 ),
     .unavailable_i          ( unavailable_i   ),
@@ -414,6 +414,56 @@ module tb_dm_top_multihart_resume #(
     write_debug_memory(ResumingAddr, 0);
   endtask
 
+  task automatic check_run_control;
+    dm::dmcontrol_t control;
+    dm::dmstatus_t status;
+
+    write_dmcontrol(0, 0, 0, 1);
+    write_dmcontrol(2, 0, 0, 1);
+    if (dut.haltreq !== NrHarts'(5)) $fatal(1, "haltreq lost on hart switch");
+
+    // The WARL mask selects hart 0 while hart 2 remains requested.
+    control = '0;
+    control.dmactive = 1'b1;
+    control.hartsello = 4;
+    control.ackhavereset = 1'b1;
+    write_dmi(8'(dm::DMControl), control);
+    read_dmi(8'(dm::DMStatus), status);
+    if (status.anyhavereset || dut.haltreq !== NrHarts'(4)) begin
+      $fatal(1, "DMControl did not target hart 0");
+    end
+    write_dmcontrol(2, 0, 0, 1);
+    read_dmi(8'(dm::DMStatus), status);
+    if (!status.allhavereset) $fatal(1, "ackhavereset cleared the previous hart");
+
+    for (int unsigned hart = 1; hart <= 3; hart += 2) begin
+      write_dmcontrol(20'(hart), 0, 0, 1);
+      read_dmi(8'(dm::DMStatus), status);
+      if (dut.haltreq !== NrHarts'(4) || status.anyrunning || status.allrunning ||
+          status.anyhalted || status.allhalted || status.anynonexistent != (hart == 3) ||
+          status.allnonexistent != (hart == 3) || status.anyunavail != (hart == 1) ||
+          status.allunavail != (hart == 1)) begin
+        $fatal(1, "Incorrect haltreq or DMStatus for hart %0d", hart);
+      end
+    end
+
+    @(negedge clk);
+    fork
+      begin
+        ndmreset_ack = 1'b1;
+        @(negedge clk);
+        ndmreset_ack = 1'b0;
+      end
+      write_dmi(8'(dm::DMControl), control);
+    join
+    read_dmi(8'(dm::DMStatus), status);
+    if (!status.allhavereset) $fatal(1, "Reset completion lost to ackhavereset");
+
+    write_dmcontrol(0, 0, 0, 0, 0);
+    if (dut.haltreq !== '0) $fatal(1, "DM deactivation retained haltreq");
+    write_dmcontrol(0, 0, 0);
+  endtask
+
   initial begin
     logic [NrHarts-1:0] resumeack_before_invalid;
     logic [NrHarts-1:0] expected_resumeack_before_ndmreset;
@@ -425,6 +475,7 @@ module tb_dm_top_multihart_resume #(
     slave_wdata = '0;
     slave_be    = '0;
     unavailable_i = '0;
+    ndmreset_ack = 1'b0;
     dmi_req_valid = 1'b0;
     dmi_req       = '0;
     dmi_req.addr  = 7'(dm::DMControl);
@@ -446,6 +497,7 @@ module tb_dm_top_multihart_resume #(
     end
 
     if (NrHarts == 3) begin
+      check_run_control();
       // Harts 0 and 2 are selectable; hart 1 is intentionally masked out to
       // exercise the non-trivial SelectableHarts parameter
       // A stale halted cache must not create a request for an unavailable hart
@@ -721,6 +773,25 @@ module tb_dm_top_multihart_resume #(
       expect_halted_vector('0);
       expect_resume_ack_vector(expected_resumeack_before_ndmreset);
     end else if (NrHarts >= 5) begin
+      if (NrHarts == 33) begin
+        logic [31:0] summary;
+        write_debug_memory(HaltedAddr, 31);
+        write_debug_memory(HaltedAddr, 32);
+        write_dmcontrol(31, 0, 0);
+        read_dmi(8'(dm::HaltSum0), summary);
+        if (summary !== 32'h8000_0000) $fatal(1, "Incorrect halt summary for harts 0-31");
+        write_dmcontrol(32, 0, 0);
+        read_dmi(8'(dm::HaltSum0), summary);
+        if (summary !== 1) $fatal(1, "Hart 32 missing from haltsum0");
+        read_dmi(8'(dm::HaltSum1), summary);
+        if (summary !== 3) $fatal(1, "Missing group in haltsum1");
+        unavailable_i[LastHart] = 1'b1;
+        read_dmi(8'(dm::HaltSum0), summary);
+        if (summary !== 0) $fatal(1, "Unavailable hart in haltsum0");
+        read_dmi(8'(dm::HaltSum1), summary);
+        if (summary !== 1) $fatal(1, "Unavailable hart in haltsum1");
+        unavailable_i[LastHart] = 1'b0;
+      end
       // Exercise the same per-hart behavior at non-power-of-two and wide-bus
       // configurations, targeting the highest implemented hart
       write_debug_memory(HaltedAddr, LastHart);

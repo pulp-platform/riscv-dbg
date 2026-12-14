@@ -115,7 +115,7 @@ module dm_csrs #(
     halted              = '0;
     haltsum0            = '0;
     hartsel_idx0        = hartsel_o[19:5];
-    halted[NrHarts-1:0] = halted_i;
+    halted[NrHarts-1:0] = halted_i & ~unavailable_i & SelectableHarts;
     halted_reshaped0    = halted;
     if (hartsel_idx0 < 15'((NrHarts-1)/2**5+1)) begin
       haltsum0 = halted_reshaped0[hartsel_idx0];
@@ -167,7 +167,7 @@ module dm_csrs #(
 
 
   dm::dmstatus_t      dmstatus;
-  dm::dmcontrol_t     dmcontrol_d, dmcontrol_q, dmcontrol_read;
+  dm::dmcontrol_t     dmcontrol_d, dmcontrol_q;
   dm::abstractcs_t    abstractcs;
   dm::cmderr_e        cmderr_d, cmderr_q;
   dm::command_t       command_d, command_q;
@@ -179,6 +179,7 @@ module dm_csrs #(
   logic [63:0]        sbdata_d, sbdata_q;
 
   logic [NrHarts-1:0] havereset_d, havereset_q;
+  logic [NrHarts-1:0] haltreq_d, haltreq_q;
   logic [NrHarts-1:0] resume_pending_d, resume_pending_q;
   // program buffer
   logic [dm::ProgBufSize-1:0][31:0] progbuf_d, progbuf_q;
@@ -207,7 +208,7 @@ module dm_csrs #(
   logic [NrHartsAligned-1:0] havereset_q_aligned, resumeack_aligned, unavailable_aligned,
                              halted_aligned;
   assign resumeack_aligned   = NrHartsAligned'(resumeack_i);
-  assign unavailable_aligned = NrHartsAligned'(unavailable_i);
+  assign unavailable_aligned = NrHartsAligned'(unavailable_i) | ~NrHartsAligned'(SelectableHarts);
   assign halted_aligned      = NrHartsAligned'(halted_i);
 
   assign havereset_q_aligned = NrHartsAligned'(havereset_q);
@@ -275,21 +276,19 @@ module dm_csrs #(
     dmstatus.allresumeack = resumeack_aligned[selected_hart];
     dmstatus.anyresumeack = resumeack_aligned[selected_hart];
 
-    dmstatus.allunavail   = unavailable_aligned[selected_hart];
-    dmstatus.anyunavail   = unavailable_aligned[selected_hart];
-
-    // as soon as we are out of the legal Hart region tell the debugger
-    // that there are only non-existent harts
-    dmstatus.allnonexistent = logic'(32'(hartsel_o) > (NrHarts - 1));
-    dmstatus.anynonexistent = logic'(32'(hartsel_o) > (NrHarts - 1));
-
-    // We are not allowed to be in multiple states at once. This is a to
-    // make the running/halted and unavailable states exclusive.
-    dmstatus.allhalted    = halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
-    dmstatus.anyhalted    = halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
-
-    dmstatus.allrunning   = ~halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
-    dmstatus.anyrunning   = ~halted_aligned[selected_hart] & ~unavailable_aligned[selected_hart];
+    if (!selected_hart_valid) begin
+      dmstatus.allnonexistent = 1'b1;
+      dmstatus.anynonexistent = 1'b1;
+    end else if (unavailable_aligned[selected_hart]) begin
+      dmstatus.allunavail = 1'b1;
+      dmstatus.anyunavail = 1'b1;
+    end else if (halted_aligned[selected_hart]) begin
+      dmstatus.allhalted = 1'b1;
+      dmstatus.anyhalted = 1'b1;
+    end else begin
+      dmstatus.allrunning = 1'b1;
+      dmstatus.anyrunning = 1'b1;
+    end
 
     // abstractcs
     abstractcs = '0;
@@ -305,9 +304,7 @@ module dm_csrs #(
     // default assignments
     havereset_d         = havereset_q;
     dmcontrol_d         = dmcontrol_q;
-    dmcontrol_read      = dmcontrol_q;
-    dmcontrol_read.haltreq   = 1'b0;
-    dmcontrol_read.resumereq = 1'b0;
+    haltreq_d           = haltreq_q;
     resume_pending_d     = resume_pending_q;
     // Acknowledgements retire only the corresponding pending actions
     resume_pending_d    &= ~resumeack_i;
@@ -346,7 +343,7 @@ module dm_csrs #(
             end
           end
         end
-        dm::DMControl:    resp_queue_inp.data = dmcontrol_read;
+        dm::DMControl:    resp_queue_inp.data = dmcontrol_q;
         dm::DMStatus:     resp_queue_inp.data = dmstatus;
         dm::Hartinfo:     resp_queue_inp.data = hartinfo_aligned[selected_hart];
         dm::AbstractCS:   resp_queue_inp.data = abstractcs;
@@ -438,9 +435,12 @@ module dm_csrs #(
           end else begin
             dmcontrol_d = dmi_req_i.data;
           end
-          // clear the havreset of the selected hart
-          if (dmcontrol_d.ackhavereset && selected_hart_valid) begin
-            havereset_d[selected_hart] = 1'b0;
+          if (!cmdbusy_i && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
+              dmcontrol_write_hart_valid && SelectableHarts[dmcontrol_write_hart]) begin
+            haltreq_d[dmcontrol_write_hart] = dmcontrol_write_haltreq;
+            if (dmcontrol_d.ackhavereset) begin
+              havereset_d[dmcontrol_write_hart] = 1'b0;
+            end
           end
         end
         dm::DMStatus:; // write are ignored to R/O register
@@ -599,7 +599,8 @@ module dm_csrs #(
     dmcontrol_d.zero0           = '0;
     // Non-writeable, clear only
     dmcontrol_d.ackhavereset    = 1'b0;
-    // resumereq is W1/read-zero and is represented by the per-hart pending vector
+    // Both request fields read as zero and are retained per hart.
+    dmcontrol_d.haltreq   = 1'b0;
     dmcontrol_d.resumereq = 1'b0;
 
     // Set a request only for an effective, selectable hart that is halted when
@@ -614,6 +615,7 @@ module dm_csrs #(
 
     // Deactivating the debug module clears all pending actions
     if (dmcontrol_write_accepted && !dmcontrol_write_dmactive) begin
+      haltreq_d = '0;
       resume_pending_d = '0;
     end
     // WARL behavior of hartsel, depending on NrHarts.
@@ -639,16 +641,8 @@ module dm_csrs #(
   // Hart writes take precedence over DMI writes to the abstract data registers.
   assign data_d = data_valid_i ? data_i : data_d_dmi;
 
-  // output multiplexer
-  always_comb begin : p_outmux
-    // default assignment
-    haltreq_o = '0;
-    resumereq_o = resume_pending_q;
-    if (selected_hart_valid) begin
-      haltreq_o[selected_hart]   = dmcontrol_q.haltreq;
-    end
-  end
-
+  assign haltreq_o   = haltreq_q;
+  assign resumereq_o = resume_pending_q;
   assign dmactive_o  = dmcontrol_q.dmactive;
   assign cmd_o       = command_q;
   assign cmd_valid_o = cmd_valid_q;
@@ -693,6 +687,7 @@ module dm_csrs #(
       sbaddr_q       <= '0;
       sbdata_q       <= '0;
       havereset_q    <= '1;
+      haltreq_q      <= '0;
       resume_pending_q <= '0;
     end else begin
       havereset_q    <= SelectableHarts & havereset_d;
@@ -710,6 +705,7 @@ module dm_csrs #(
         dmcontrol_q.setresethaltreq  <= '0;
         dmcontrol_q.clrresethaltreq  <= '0;
         dmcontrol_q.ndmreset         <= '0;
+        haltreq_q                    <= '0;
         resume_pending_q             <= '0;
         // this is the only write-able bit during reset
         dmcontrol_q.dmactive         <= dmcontrol_d.dmactive;
@@ -724,6 +720,7 @@ module dm_csrs #(
         sbdata_q                     <= '0;
       end else begin
         dmcontrol_q                  <= dmcontrol_d;
+        haltreq_q                    <= haltreq_d;
         resume_pending_q             <= SelectableHarts & resume_pending_d;
         cmderr_q                     <= cmderr_d;
         command_q                    <= command_d;
