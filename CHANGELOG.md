@@ -6,8 +6,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 ### Changed
-- Replace `ndmreset_ack_i` with per-hart `hart_reset_i` to report hart resets from any cause (#234)
-  [@phsauter](https://github.com/phsauter)
+- Replace `ndmreset_ack_i` with per-hart `hart_reset_i` to report hart resets from any cause,
+  setting `havereset` on release (#234, #236) [@phsauter](https://github.com/phsauter)
 
 ## [0.11.0] - 2026-12-15
 ### Added

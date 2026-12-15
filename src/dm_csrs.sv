@@ -180,7 +180,7 @@ module dm_csrs #(
   logic [63:0]        sbaddr_d, sbaddr_q;
   logic [63:0]        sbdata_d, sbdata_q;
 
-  logic [NrHarts-1:0] havereset_d, havereset_q;
+  logic [NrHarts-1:0] havereset_d, havereset_q, hart_reset_q;
   logic [NrHarts-1:0] haltreq_d, haltreq_q;
   logic [NrHarts-1:0] resume_pending_d, resume_pending_q;
   // program buffer
@@ -563,8 +563,9 @@ module dm_csrs #(
       cmderr_d = cmderror_i;
     end
 
-    // A reset outranks a same-cycle ackhavereset
-    havereset_d |= hart_reset_i;
+    // Set on release so that debuggers waiting for havereset find the hart out of reset;
+    // the release outranks a same-cycle ackhavereset
+    havereset_d |= hart_reset_q & ~hart_reset_i;
     // -------------
     // System Bus
     // -------------
@@ -689,6 +690,7 @@ module dm_csrs #(
       sbaddr_q       <= '0;
       sbdata_q       <= '0;
       havereset_q    <= '1;
+      hart_reset_q   <= '0;
       haltreq_q      <= '0;
       resume_pending_q <= '0;
     end else begin
@@ -697,6 +699,7 @@ module dm_csrs #(
       sbaddr_q       <= sbaddr_d;
       sbdata_q       <= sbdata_d;
       havereset_q    <= SelectableHarts & havereset_d;
+      hart_reset_q   <= hart_reset_i;
       // synchronous re-set of debug module, active-low, except for dmactive
       if (!dmcontrol_q.dmactive) begin
         dmcontrol_q.haltreq          <= '0;

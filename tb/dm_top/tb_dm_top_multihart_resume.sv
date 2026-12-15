@@ -402,7 +402,15 @@ module tb_dm_top_multihart_resume #(
     write_debug_memory(HaltedAddr, 0);
     expect_halted(0, 1'b0);
     expect_resume_ack(0, 1'b1);
+    // havereset appears on release, so a debugger cannot acknowledge a reset still in progress
+    write_dmi(8'(dm::DMControl), dmcontrol);
+    read_dmi(8'(dm::DMStatus), data);
+    status = dm::dmstatus_t'(data);
+    if (status.anyhavereset) $fatal(1, "held hart reset set havereset");
     hart_reset[0] = 1'b0;
+    read_dmi(8'(dm::DMStatus), data);
+    status = dm::dmstatus_t'(data);
+    if (!status.allhavereset) $fatal(1, "hart reset release did not set havereset");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
