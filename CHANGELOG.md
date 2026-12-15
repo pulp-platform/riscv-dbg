@@ -6,9 +6,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 ### Changed
-- Replace `ndmreset_ack_i` with a per-hart `hart_reset_i`, driven high while a hart is held in
-  reset from any cause. It sets `havereset`, clears the halted state and pending resume, and aborts
-  an abstract command on that hart (#234)
+- Replace `ndmreset_ack_i` with per-hart `hart_reset_i` to report hart resets from any cause (#234)
   [@phsauter](https://github.com/phsauter)
 
 ## [0.11.0] - 2026-12-15
