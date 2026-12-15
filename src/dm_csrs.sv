@@ -396,8 +396,7 @@ module dm_csrs #(
             sbdata_read_valid_o = sbclear;
             resp_queue_inp.data = sbdata_q[31:0];
             // The read increments sbaddress even without a bus read (Debug 0.13.2 §3.12.23)
-            if (sbclear && sbcs_q.sbautoincrement && !sbcs_q.sbreadondata &&
-                (8 << sbcs_q.sbaccess) <= BusWidth) begin
+            if (sbclear && sbcs_q.sbautoincrement && !sbcs_q.sbreadondata) begin
               sbaddr_d = sbaddr_q + (64'd1 << sbcs_q.sbaccess);
             end
           end
@@ -569,8 +568,9 @@ module dm_csrs #(
         default:;
       endcase
     end
-    // Busy is only written over no error, so a hart error may replace it (Debug 0.13.2 §3.12.6)
-    if (cmderror_valid_i && cmderr_q inside {dm::CmdErrNone, dm::CmdErrBusy}) begin
+    // An exception keeps the sticky busy bit, so it may replace busy (Debug 0.13.2 §3.12.6)
+    if (cmderror_valid_i && (cmderr_q == dm::CmdErrNone ||
+        (cmderr_q == dm::CmdErrBusy && cmderror_i == dm::CmdErrorException))) begin
       cmderr_d = cmderror_i;
     end
 

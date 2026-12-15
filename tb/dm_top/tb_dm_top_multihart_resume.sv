@@ -341,7 +341,7 @@ module tb_dm_top_multihart_resume #(
     expect_halted(0, 1'b0);
   endtask
 
-  // A cmderr sticks unless a hart error replaces busy, and a stray exception store is ignored
+  // A cmderr sticks unless an exception replaces busy, and a stray exception store is ignored
   task automatic check_sticky_cmderr;
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
@@ -355,11 +355,17 @@ module tb_dm_top_multihart_resume #(
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
     write_dmi(8'(dm::Command), access_register_command());
     write_dmi(8'(dm::Command), access_register_command());
+    expect_abstractcs(1'b1, dm::CmdErrBusy, "command while busy");
     write_debug_memory(GoingAddr, 0);
     write_debug_memory(ExceptionAddr, 0);
     expect_abstractcs(1'b1, dm::CmdErrorException, "exception after a busy error");
     write_debug_memory(HaltedAddr, 0);
     expect_abstractcs(1'b0, dm::CmdErrorException, "command end after a busy error");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    write_dmi(8'(dm::Command), access_register_command());
+    write_dmi(8'(dm::Command), access_register_command());
+    pulse_hart_reset(0);
+    expect_abstractcs(1'b0, dm::CmdErrBusy, "hart reset after a busy error");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
