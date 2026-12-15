@@ -171,7 +171,7 @@ rst_ni     | input         | asynchronous, active low reset.
 testmode_i | input         | not used currently
 next_dm_addr_i | input     | Static word address of the next Debug Module, or 0 for the last Debug Module in a chain
 ndmreset_o | output        | Non-Debug Mode reset (ndmreset). ndmreset is triggered externally through JTAG, e.g. by a debugger, and should reset the whole system except for the debug system. See the RISC-V Debug Specification v0.13, Section 3.2 (Reset Control) for more details.
-hart_reset_i[NrHarts-1:0] | input | Hart is in reset, from any cause including ndmreset. Synchronous to clk_i and high for at least one cycle while the hart is held in reset, e.g. the hart's synchronised reset. Sets havereset, clears the halted state and pending resume, and aborts an abstract command on that hart with cmderr=HaltResume. resumeack is kept.
+hart_reset_i[NrHarts-1:0] | input | Hart is in reset, from any cause including ndmreset. Synchronous to clk_i (a reset synchronised only to the hart's clock is not enough) and high for at least one cycle while the hart is held in reset, e.g. the hart's reset synchronised to clk_i. Debug memory accesses the hart issued before its reset must complete or be discarded before the bit falls. Sets havereset, clears the halted state and pending resume, and aborts an abstract command on that hart with cmderr=HaltResume. resumeack is kept.
 dmactive_o | output        | debug module is active
 
 **SystemVerilog interface definition**

@@ -377,6 +377,7 @@ module tb_dm_top_multihart_resume #(
       write_debug_memory(HaltedAddr, LastHart);
     end
 
+    write_debug_memory(GoingAddr, 0);
     pulse_hart_reset(0, 4);
     read_dmi(8'(dm::AbstractCS), data);
     abstractcs = dm::abstractcs_t'(data);
@@ -406,6 +407,28 @@ module tb_dm_top_multihart_resume #(
     pulse_hart_reset(0);
     expect_resume_request(0, 1'b0);
     expect_halted(0, 1'b0);
+
+    // A held reset aborts a command in Go and masks HALTED stores, while resumeack is kept
+    write_debug_memory(ResumingAddr, 0);
+    write_debug_memory(HaltedAddr, 0);
+    write_dmi(8'(dm::Command), command);
+    read_dmi(8'(dm::AbstractCS), data);
+    abstractcs = dm::abstractcs_t'(data);
+    if (!abstractcs.busy) $fatal(1, "abstract command did not start before the held hart reset");
+    @(negedge clk);
+    hart_reset[0] = 1'b1;
+    @(negedge clk);
+    read_dmi(8'(dm::AbstractCS), data);
+    abstractcs = dm::abstractcs_t'(data);
+    if (abstractcs.busy || abstractcs.cmderr != dm::CmdErrorHaltResume) begin
+      $fatal(1, "held hart reset left busy=%0b cmderr=%0d", abstractcs.busy, abstractcs.cmderr);
+    end
+    write_debug_memory(HaltedAddr, 0);
+    expect_halted(0, 1'b0);
+    expect_resume_ack(0, 1'b1);
+    @(negedge clk);
+    hart_reset[0] = 1'b0;
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
   task automatic expect_dmcontrol_write_only_fields_zero;

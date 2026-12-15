@@ -40,7 +40,8 @@ module dm_top #(
   input  logic [31:0]           next_dm_addr_i,
   input  logic                  testmode_i,
   output logic                  ndmreset_o,  // non-debug module reset
-  // hart is in reset: high for at least one cycle while the hart is held in reset
+  // hart is in reset: synchronous to clk_i, high for at least one cycle while the hart is held
+  // in reset
   input  logic [NrHarts-1:0]    hart_reset_i,
   output logic                  dmactive_o,  // debug module is active
   output logic [NrHarts-1:0]    debug_req_o, // async debug request

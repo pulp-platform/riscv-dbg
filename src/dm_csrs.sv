@@ -35,7 +35,7 @@ module dm_csrs #(
   output dm::dmi_resp_t                     dmi_resp_o,
   // global ctrl
   output logic                              ndmreset_o,      // non-debug module reset active-high
-  input  logic [NrHarts-1:0]                hart_reset_i,    // hart is in reset
+  input  logic [NrHarts-1:0]                hart_reset_i,    // hart is in reset (clk_i)
   output logic                              dmactive_o,      // 1 -> debug-module is active,
                                                              // 0 -> synchronous re-set
   // hart status
