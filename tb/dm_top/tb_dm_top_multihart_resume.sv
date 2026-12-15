@@ -290,6 +290,39 @@ module tb_dm_top_multihart_resume #(
     end
   endtask
 
+  // An abstract command cut off by ndmreset must report an error instead of success
+  task automatic check_ndmreset_command;
+    logic [31:0] abstractcs_data;
+    dm::abstractcs_t abstractcs;
+    dm::ac_ar_cmd_t access_register;
+    dm::command_t command;
+
+    access_register          = '0;
+    access_register.aarsize  = 3'd2;
+    access_register.transfer = 1'b1;
+    access_register.regno    = 16'h1001;
+    command                  = '0;
+    command.cmdtype          = dm::AccessRegister;
+    command.control          = access_register;
+    write_debug_memory(HaltedAddr, 0);
+    write_dmcontrol(0, 1'b0, 1'b0);
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    write_dmi(8'(dm::Command), command);
+    read_dmi(8'(dm::AbstractCS), abstractcs_data);
+    abstractcs = dm::abstractcs_t'(abstractcs_data);
+    if (!abstractcs.busy) $fatal(1, "abstract command did not start before ndmreset");
+
+    write_dmcontrol(0, 1'b0, 1'b1);
+    write_dmcontrol(0, 1'b0, 1'b0);
+    read_dmi(8'(dm::AbstractCS), abstractcs_data);
+    abstractcs = dm::abstractcs_t'(abstractcs_data);
+    if (abstractcs.busy || abstractcs.cmderr != dm::CmdErrorHaltResume) begin
+      $fatal(1, "ndmreset during a command left busy=%0b cmderr=%0d",
+             abstractcs.busy, abstractcs.cmderr);
+    end
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+  endtask
+
   task automatic expect_dmcontrol_write_only_fields_zero;
     if (clk !== 1'b0) begin
       @(negedge clk);
@@ -1031,6 +1064,8 @@ module tb_dm_top_multihart_resume #(
     end else begin
       $fatal(1, "unsupported NrHarts=%0d", NrHarts);
     end
+
+    check_ndmreset_command();
 
     $display("tb_dm_top_multihart_resume: passed");
     $finish;
