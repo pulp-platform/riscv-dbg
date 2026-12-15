@@ -389,6 +389,8 @@ module tb_dm_top_multihart_resume #(
     // Abort in Go with the reset held, which must also mask HALTED stores
     write_debug_memory(ResumingAddr, 0);
     write_debug_memory(HaltedAddr, 0);
+    // havereset appears on release, so a debugger cannot acknowledge a reset still in progress
+    write_dmi(8'(dm::DMControl), dmcontrol);
     write_dmi(8'(dm::Command), access_register_command());
     if (LastHart > 0) begin
       pulse_hart_reset(LastHart);
@@ -402,12 +404,12 @@ module tb_dm_top_multihart_resume #(
     write_debug_memory(HaltedAddr, 0);
     expect_halted(0, 1'b0);
     expect_resume_ack(0, 1'b1);
-    // havereset appears on release, so a debugger cannot acknowledge a reset still in progress
-    write_dmi(8'(dm::DMControl), dmcontrol);
     read_dmi(8'(dm::DMStatus), data);
     status = dm::dmstatus_t'(data);
     if (status.anyhavereset) $fatal(1, "held hart reset set havereset");
+    @(negedge clk);
     hart_reset[0] = 1'b0;
+    @(negedge clk);
     read_dmi(8'(dm::DMStatus), data);
     status = dm::dmstatus_t'(data);
     if (!status.allhavereset) $fatal(1, "hart reset release did not set havereset");
@@ -747,6 +749,7 @@ module tb_dm_top_multihart_resume #(
       end
     end
 
+    // The release outranks an ackhavereset accepted in the same cycle
     @(negedge clk);
     fork
       begin
@@ -754,7 +757,10 @@ module tb_dm_top_multihart_resume #(
         @(negedge clk);
         hart_reset = '0;
       end
-      write_dmi(8'(dm::DMControl), control);
+      begin
+        @(negedge clk);
+        write_dmi(8'(dm::DMControl), control);
+      end
     join
     read_dmi(8'(dm::DMStatus), status);
     if (!status.allhavereset) $fatal(1, "Reset completion lost to ackhavereset");
