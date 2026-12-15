@@ -4,7 +4,7 @@
 
 module tb_dm_top_sba;
   logic clk = 0;
-  logic rst_n, valid, ready, resp_valid;
+  logic rst_n, valid, ready, resp_valid, ndmreset;
   dm::dmi_req_t req;
   dm::dmi_resp_t resp;
   logic bus_req, bus_we, grant, rvalid, err, other_err;
@@ -14,7 +14,7 @@ module tb_dm_top_sba;
 
   dm_top dut (
     .clk_i(clk), .rst_ni(rst_n), .next_dm_addr_i('0), .testmode_i('0),
-    .ndmreset_o(), .hart_reset_i('0), .dmactive_o(), .debug_req_o(),
+    .ndmreset_o(ndmreset), .hart_reset_i('0), .dmactive_o(), .debug_req_o(),
     .unavailable_i('0), .hartinfo_i('0),
     .slave_req_i('0), .slave_we_i('0), .slave_addr_i('0), .slave_be_i('0),
     .slave_wdata_i('0), .slave_rdata_o(),
@@ -53,6 +53,10 @@ module tb_dm_top_sba;
     rdata = '0;
     repeat (3) @(negedge clk);
     rst_n = 1;
+    dmi(dm::DTM_WRITE, dm::DMControl, 1);
+    // Clearing dmactive resets ndmreset with the rest of the DM
+    dmi(dm::DTM_WRITE, dm::DMControl, 'h2);
+    if (ndmreset) $fatal(1, "Clearing dmactive pulsed ndmreset");
     dmi(dm::DTM_WRITE, dm::DMControl, 1);
     for (int mode = 0; mode < 3; mode++) begin
       for (int fault = 0; fault < 3; fault++) begin
@@ -96,6 +100,13 @@ module tb_dm_top_sba;
         dmi(dm::DTM_READ, dm::SBData0, mode == 0 ? 'h1234 : 32'hdead_beef);
       end
     end
+    // Without sbreadondata, an sbdata0 read only increments sbaddress
+    sbcs.sbautoincrement = 1;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    dmi(dm::DTM_WRITE, dm::SBAddress0, 'h200);
+    dmi(dm::DTM_READ, dm::SBData0, 32'hdead_beef);
+    if (bus_req) $fatal(1, "sbdata0 read started a bus access");
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h204);
     $display("tb_dm_top_sba: passed");
     $finish;
   end

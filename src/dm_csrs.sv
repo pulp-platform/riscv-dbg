@@ -392,6 +392,10 @@ module dm_csrs #(
           end else begin
             sbdata_read_valid_o = (sbcs_q.sberror == '0);
             resp_queue_inp.data = sbdata_q[31:0];
+            // The read increments sbaddress even without a bus read (Debug 0.13.2 §3.12.23)
+            if (sbdata_read_valid_o && sbcs_q.sbautoincrement && !sbcs_q.sbreadondata) begin
+              sbaddr_d = sbaddr_q + (64'd1 << sbcs_q.sbaccess);
+            end
           end
         end
         dm::SBData1: begin
@@ -435,6 +439,8 @@ module dm_csrs #(
           end else begin
             dmcontrol_d = dmi_req_i.data;
           end
+          // Clearing dmactive resets all other fields, so ndmreset must not pulse
+          if (!dmi_req_i.data[0]) dmcontrol_d = '0;
           if (!cmdbusy && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
               dmcontrol_write_hart_valid && SelectableHarts[dmcontrol_write_hart]) begin
             haltreq_d[dmcontrol_write_hart] = dmcontrol_write_haltreq;
