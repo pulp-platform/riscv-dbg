@@ -4,16 +4,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.11.0] - 2026-12-15
+### Added
+- `MaxRegisterAccessWidth` parameter to decouple abstract register width from bus width (#191)
+  [@phsauter](https://github.com/phsauter) [@JeanRochCoulon](https://github.com/JeanRochCoulon)
+- Verilator regressions for multihart, debug memory, SBA and JTAG DMI (#194, #219, #232)
+  [@phsauter](https://github.com/phsauter)
+
+### Changed
+- Limit `NrHarts` to 1024 (#218) [@BilalAli10x](https://github.com/BilalAli10x)
+- Report DM register conflicts through `cmderr` and `sbbusyerror` instead of DMI busy (#219)
+  [@phsauter](https://github.com/phsauter)
+- Run `postexec` in a second debug ROM pass, adding 31 to 43 cycles to transfers with `postexec`
+  (#225) [@phsauter](https://github.com/phsauter)
+- Clarify register access, debug memory protection, WhereTo timing and `hartinfo` in the
+  documentation (#215, #226, #228) [@SamuelRiedel](https://github.com/SamuelRiedel)
+  [@phsauter](https://github.com/phsauter)
 
 ### Fixed
-- Report sticky DMI status at Capture for pending writes and failed operations.
-- Keep accepted resume requests pending per hart until acknowledged, clear resumeack only for the
-  request target, and retain resumeack across ndmreset; widen the internal dm_csrs/dm_mem
-  clear_resumeack connection from scalar to a per-hart vector and add a dmactive reset input to
-  dm_mem for resumeack state.
-- Reject out-of-range hart IDs reported through debug memory before updating per-hart state.
-- Make the write-only `dmcontrol.haltreq` field read as zero (#161).
+- Multihart: keep halt and resume requests, acknowledgements and status per hart, bind commands to
+  the hart selected at admission, and return flags in every byte lane (#194, #204, #219, #230)
+  [@phsauter](https://github.com/phsauter) [@devtyagi3909](https://github.com/devtyagi3909)
+  [@LuisDonatien](https://github.com/LuisDonatien)
+- Abstract commands: ignore commands while `cmderr` is set, validate Access Register options, reject
+  transfers to reserved scratch CSRs, preserve registers across program buffer exceptions, and fix
+  upper-word data writes on 64-bit buses (#206, #221, #225, #227, #229)
+  [@devtyagi3909](https://github.com/devtyagi3909) [@phsauter](https://github.com/phsauter)
+- Resets: cancel pending resumes and report `cmderr` for commands cut off by `ndmreset`, and drain
+  SBA transfers on DM deactivation (#219, #220, #231) [@phsauter](https://github.com/phsauter)
+- SBA: treat `sbaddress1`/`sbdata1` as absent on narrow buses, keep static `sbcs` fields while
+  inactive, preserve `sbdata` on bus errors and clear `sberror` bitwise (#216, #217, #223)
+  [@BilalAli10x](https://github.com/BilalAli10x) [@phsauter](https://github.com/phsauter)
+- DMI: report pending writes and failures at Capture, and ignore IDCODE and DTMCS scans while a
+  request is pending (#214, #224) [@lionelZhaowy](https://github.com/lionelZhaowy)
+  [@phsauter](https://github.com/phsauter)
 
 ## [0.10.1] - 2026-08-07
 ### Changed
