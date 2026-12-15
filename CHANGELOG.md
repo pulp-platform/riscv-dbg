@@ -10,13 +10,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   [@phsauter](https://github.com/phsauter)
 
 ### Fixed
-- Keep `ndmreset_o` low when a `dmcontrol` write clears `dmactive`
+- Keep `ndmreset_o` low when a `dmcontrol` write clears `dmactive` (#235)
   [@phsauter](https://github.com/phsauter)
 - Abstract commands: keep the first `cmderr`, ignore exception stores outside a command, and report
-  `cmderr=3` for `regno` above 0x103f [@phsauter](https://github.com/phsauter)
-- SBA: autoincrement `sbaddress` on `sbdata0` reads without `sbreadondata`, ignore `sbdata0` writes
-  while an error is set, and allow register accesses while only `sbbusyerror` is set
-  [@phsauter](https://github.com/phsauter)
+  `cmderr=3` for `regno` above 0x103f (#235) [@phsauter](https://github.com/phsauter)
+- SBA: autoincrement `sbaddress` on `sbdata0` reads without `sbreadondata` or with a misaligned
+  address, ignore `sbdata0` writes while an error is set, and allow register accesses
+  while only `sbbusyerror` is set (#235) [@phsauter](https://github.com/phsauter)
 
 ## [0.11.0] - 2026-12-15
 ### Added

@@ -166,6 +166,8 @@ module dm_sba #(
       sberror_valid_o = 1'b1;
       sberror_o       = 3'd3; // alignment error
     end
+    // A read triggered by sbdata0 increments even when it fails locally
+    if (state_q == dm::Read && sberror_valid_o) addr_incr_en = sbautoincrement_i && read_on_data_q;
     // further error handling should go here ...
   end
 

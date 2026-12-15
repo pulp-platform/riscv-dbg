@@ -344,6 +344,12 @@ module tb_dm_top_multihart_resume #(
     write_debug_memory(ExceptionAddr, 0);
     expect_abstractcs(1'b0, dm::CmdErrNone, "stray exception");
     write_dmi(8'(dm::Command), access_register_command());
+    write_debug_memory(GoingAddr, 0);
+    write_debug_memory(ExceptionAddr, 0);
+    write_debug_memory(HaltedAddr, 0);
+    expect_abstractcs(1'b0, dm::CmdErrorException, "exception in a command");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    write_dmi(8'(dm::Command), access_register_command());
     write_dmi(8'(dm::Command), access_register_command());
     write_debug_memory(GoingAddr, 0);
     write_debug_memory(ExceptionAddr, 0);
