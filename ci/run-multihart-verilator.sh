@@ -31,13 +31,13 @@ readonly BUILD_DIR="${MULTIHART_BUILD_DIR:-${ROOT}/build/multihart-verilator}"
   "${BUILD_DIR}/nine-hart" tb_dm_top_multihart_resume \
   -GNrHarts=9 -GBusWidth=64 -GSelectableHarts="9'b111111111"
 
-"${ROOT}/ci/run-single-top-verilator.sh" \
-  "${BUILD_DIR}/three-hart-word-aligned" tb_dm_top_multihart_resume \
-  -GNrHarts=3 -GSelectableHarts="3'b101" -GWordAlignedAddr=1
-
-"${ROOT}/ci/run-single-top-verilator.sh" \
-  "${BUILD_DIR}/three-hart-word-aligned-64" tb_dm_top_multihart_resume \
-  -GNrHarts=3 -GBusWidth=64 -GSelectableHarts="3'b101" -GWordAlignedAddr=1
+for n in 1 2 3 4 5 8 9 16 17 32 33; do
+  for bw in 32 64; do
+    "${ROOT}/ci/run-single-top-verilator.sh" \
+      "${BUILD_DIR}/word-aligned-${n}-${bw}" tb_dm_top_multihart_resume \
+      -GNrHarts="${n}" -GBusWidth="${bw}" -GWordAlignedAddr=1
+  done
+done
 
 "${ROOT}/ci/run-single-top-verilator.sh" \
   "${BUILD_DIR}/thirty-three-hart" tb_dm_top_multihart_resume \
