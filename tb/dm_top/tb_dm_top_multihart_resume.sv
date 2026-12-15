@@ -355,9 +355,10 @@ module tb_dm_top_multihart_resume #(
     dmcontrol.ackhavereset = 1'b1;
     dmcontrol.hartsello    = 10'(LastHart);
     write_dmi(8'(dm::DMControl), dmcontrol);
+    dmcontrol.hartsello    = '0;
+    write_dmi(8'(dm::DMControl), dmcontrol);
     write_debug_memory(HaltedAddr, LastHart);
     write_debug_memory(HaltedAddr, 0);
-    write_dmcontrol(0, 1'b0, 1'b0);
 
     // Abort in CmdExecuting
     write_dmi(8'(dm::Command), access_register_command());
@@ -389,8 +390,11 @@ module tb_dm_top_multihart_resume #(
     write_debug_memory(ResumingAddr, 0);
     write_debug_memory(HaltedAddr, 0);
     write_dmi(8'(dm::Command), access_register_command());
-    if (LastHart > 0) pulse_hart_reset(LastHart);
-    expect_abstractcs(1'b1, dm::CmdErrNone, "reset of another hart");
+    if (LastHart > 0) begin
+      pulse_hart_reset(LastHart);
+      expect_halted(LastHart, 1'b0);
+    end
+    expect_abstractcs(1'b1, dm::CmdErrNone, "command in Go");
     @(negedge clk);
     hart_reset[0] = 1'b1;
     @(negedge clk);
