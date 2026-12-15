@@ -18,9 +18,10 @@ module tb_dm_top_multihart_resume #(
       (NrHarts == 3) ? NrHarts'(3'b101) : '1
 );
 
-  localparam logic [11:0] HaltedAddr   = 12'h100;
-  localparam logic [11:0] GoingAddr    = 12'h108;
-  localparam logic [11:0] ResumingAddr = 12'h110;
+  localparam logic [11:0] HaltedAddr    = 12'h100;
+  localparam logic [11:0] GoingAddr     = 12'h108;
+  localparam logic [11:0] ResumingAddr  = 12'h110;
+  localparam logic [11:0] ExceptionAddr = 12'h118;
   localparam int unsigned HartOne = (NrHarts > 1) ? 1 : 0;
   localparam int unsigned HartTwo = (NrHarts > 2) ? 2 : 0;
   localparam int unsigned LastHart = NrHarts - 1;
@@ -333,6 +334,22 @@ module tb_dm_top_multihart_resume #(
     write_dmcontrol(0, 1'b0, 1'b1);
     write_dmcontrol(0, 1'b0, 1'b0);
     expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "ndmreset during a command");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+  endtask
+
+  // The first cmderr sticks, and an exception store outside a command is ignored
+  task automatic check_sticky_cmderr;
+    write_debug_memory(HaltedAddr, 0);
+    write_dmcontrol(0, 1'b0, 1'b0);
+    write_debug_memory(ExceptionAddr, 0);
+    expect_abstractcs(1'b0, dm::CmdErrNone, "stray exception");
+    write_dmi(8'(dm::Command), access_register_command());
+    write_dmi(8'(dm::Command), access_register_command());
+    write_debug_memory(GoingAddr, 0);
+    write_debug_memory(ExceptionAddr, 0);
+    expect_abstractcs(1'b1, dm::CmdErrBusy, "exception after a busy error");
+    write_debug_memory(HaltedAddr, 0);
+    expect_abstractcs(1'b0, dm::CmdErrBusy, "command end after a busy error");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
@@ -1192,6 +1209,7 @@ module tb_dm_top_multihart_resume #(
 
     check_ndmreset_command();
     check_hart_reset();
+    check_sticky_cmderr();
 
     $display("tb_dm_top_multihart_resume: passed");
     $finish;

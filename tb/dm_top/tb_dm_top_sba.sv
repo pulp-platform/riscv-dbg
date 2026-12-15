@@ -107,6 +107,31 @@ module tb_dm_top_sba;
     dmi(dm::DTM_READ, dm::SBData0, 32'hdead_beef);
     if (bus_req) $fatal(1, "sbdata0 read started a bus access");
     dmi(dm::DTM_READ, dm::SBAddress0, 'h204);
+    // sbbusyerror blocks bus accesses, but sbaddress0 writes and sbdata0 reads still work
+    err = 0;
+    other_err = 0;
+    rdata = 'h5678;
+    sbcs.sbautoincrement = 0;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h5678);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h9abc);
+    grant = 1;
+    @(negedge clk);
+    grant = 0;
+    rvalid = 1;
+    @(negedge clk);
+    rvalid = 0;
+    dmi(dm::DTM_WRITE, dm::SBAddress0, 'h301);
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h301);
+    dmi(dm::DTM_READ, dm::SBData0, 'h5678);
+    sbcs.sbbusyerror = 1;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    sbcs.sbbusyerror = 0;
+    // A misaligned write sets sberror, after which sbdata0 writes do nothing
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h1111);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h2222);
+    if (bus_req) $fatal(1, "sbdata0 write started a bus access despite sberror");
+    dmi(dm::DTM_READ, dm::SBData0, 'h1111);
     $display("tb_dm_top_sba: passed");
     $finish;
   end
