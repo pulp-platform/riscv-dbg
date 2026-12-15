@@ -257,6 +257,12 @@ module tb_dm_top_multihart_resume #(
     if (flags_data[(command_hart % HartsPerFlagWord) * 8] !== 1'b1) begin
       $fatal(1, "Go flag[%0d] was not asserted (data=%08x)", command_hart, flags_data);
     end
+    for (int unsigned lane = 0; lane < HartsPerFlagWord; lane++) begin
+      if (lane != command_hart % HartsPerFlagWord && flags_data[lane * 8] !== 1'b0) begin
+        $fatal(1, "Go flag for hart %0d leaked into lane %0d (data=%08x)",
+               command_hart, lane, flags_data);
+      end
+    end
     // A hart may prefetch WhereTo before the Going store reaches the DM.
     read_debug_memory(12'h300, prefetched);
     write_debug_memory(GoingAddr, 0);
@@ -581,6 +587,48 @@ module tb_dm_top_multihart_resume #(
     write_debug_memory(ResumingAddr, 0);
   endtask
 
+  // Every selectable hart must see its own flags in its own byte lane only
+  task automatic check_every_hart;
+    logic [31:0] summary;
+    logic [BusWidth-1:0] flags;
+
+    for (int unsigned hart = 0; hart < NrHarts; hart++) begin
+      if (!SelectableHarts[hart]) continue;
+      write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+
+      write_debug_memory(HaltedAddr, hart);
+      expect_halted(hart, 1'b1);
+      write_dmcontrol(20'(hart), 1'b0, 1'b0);
+      read_dmi(8'(dm::HaltSum0), summary);
+      if (summary !== 32'(1) << (hart % 32)) begin
+        $fatal(1, "haltsum0=%08x for halted hart %0d", summary, hart);
+      end
+
+      execute_access_register_command(hart);
+
+      write_dmcontrol(20'(hart), 1'b1, 1'b0);
+      expect_resume_request(hart, 1'b1);
+      read_debug_memory(12'(12'h400 + hart), flags);
+      for (int unsigned lane = 0; lane < HartsPerFlagWord; lane++) begin
+        if (flags[lane * 8 + 1] !== (lane == hart % HartsPerFlagWord)) begin
+          $fatal(1, "resume flag lane %0d wrong while resuming hart %0d (data=%08x)",
+                 lane, hart, flags);
+        end
+      end
+      write_debug_memory(ResumingAddr, hart);
+      expect_resume_ack(hart, 1'b1);
+      expect_halted(hart, 1'b0);
+      @(posedge clk);
+      expect_resume_request(hart, 1'b0);
+    end
+
+    write_dmcontrol(0, 0, 0, 0, 0);
+    write_dmcontrol(0, 0, 0);
+    if (dut.halted !== '0 || dut.resumeack !== '0 || dut.haltreq !== '0) begin
+      $fatal(1, "per-hart sweep left state after reactivation");
+    end
+  endtask
+
   task automatic check_run_control;
     dm::dmcontrol_t control;
     dm::dmstatus_t status;
@@ -660,6 +708,8 @@ module tb_dm_top_multihart_resume #(
     if (!dmactive) begin
       $fatal(1, "debug module did not become active");
     end
+
+    check_every_hart();
 
     if (NrHarts == 3 || NrHarts >= 5) begin
       check_invalid_debug_hart();
@@ -1061,8 +1111,6 @@ module tb_dm_top_multihart_resume #(
       unavailable_i[LastHart] = 1'b0;
       write_debug_memory(HaltedAddr, LastHart);
       expect_resume_flag(LastHart, 1'b0);
-    end else begin
-      $fatal(1, "unsupported NrHarts=%0d", NrHarts);
     end
 
     check_ndmreset_command();
@@ -1072,7 +1120,7 @@ module tb_dm_top_multihart_resume #(
   end
 
   initial begin
-    #5us;
+    #(5us + NrHarts * 1us);
     $fatal(1, "tb_dm_top_multihart_resume: timeout");
   end
 
