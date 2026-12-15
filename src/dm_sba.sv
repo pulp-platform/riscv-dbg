@@ -157,14 +157,11 @@ module dm_sba #(
       state_d         = dm::Idle;
       sberror_valid_o = 1'b1;
       sberror_o       = 3'd4; // unsupported size was requested
-    end
-
-    //if sbaccess_i lsbs of address are not 0 - report misalignment error
-    if (|(sbaddress_i & ~sbaccess_mask) && state_q != dm::Idle) begin
+    end else if (|(sbaddress_i & ~sbaccess_mask) && state_q != dm::Idle) begin
       req             = 1'b0;
       state_d         = dm::Idle;
       sberror_valid_o = 1'b1;
-      sberror_o       = 3'd3; // alignment error
+      sberror_o       = 3'd3; // alignment error, outranked by an unsupported size
     end
     // A read triggered by sbdata0 increments even when it fails locally
     if (state_q == dm::Read && sberror_valid_o) addr_incr_en = sbautoincrement_i && read_on_data_q;

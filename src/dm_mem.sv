@@ -120,7 +120,8 @@ module dm_mem #(
 
   assign hartsel             = hartsel_i[HartSelLen-1:0];
   assign wdata_hartsel       = wdata_i[HartSelLen-1:0];
-  assign wdata_hartsel_valid = wdata_i[31:0] <= 32'(NrHarts - 1);
+  // Flag stores carry the hart ID in the low word
+  assign wdata_hartsel_valid = &be_i[3:0] && wdata_i[31:0] <= 32'(NrHarts - 1);
   assign flags_hart_idx      = {addr_i[DbgAddressBits-1:3], 3'b0} - FlagsBaseAddr;
 
   logic [NrHartsAligned-1:0] resumereq_aligned, halted_q_aligned, halted_aligned;

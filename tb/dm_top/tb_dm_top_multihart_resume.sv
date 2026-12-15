@@ -298,7 +298,6 @@ module tb_dm_top_multihart_resume #(
     end
   endtask
 
-  // An abstract command cut off by ndmreset must report an error instead of success
   function automatic dm::command_t access_register_command();
     dm::ac_ar_cmd_t access_register;
     dm::command_t command;
@@ -324,6 +323,7 @@ module tb_dm_top_multihart_resume #(
     end
   endtask
 
+  // An abstract command cut off by ndmreset must report an error instead of success
   task automatic check_ndmreset_command;
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
@@ -335,9 +335,13 @@ module tb_dm_top_multihart_resume #(
     write_dmcontrol(0, 1'b0, 1'b0);
     expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "ndmreset during a command");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+
+    // A flag store outside the low word carries no hart ID
+    write_debug_memory(HaltedAddr, 0, '0, '1 << 4);
+    expect_halted(0, 1'b0);
   endtask
 
-  // The first cmderr sticks, and an exception store outside a command is ignored
+  // A cmderr sticks unless a hart error replaces busy, and a stray exception store is ignored
   task automatic check_sticky_cmderr;
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
@@ -353,9 +357,9 @@ module tb_dm_top_multihart_resume #(
     write_dmi(8'(dm::Command), access_register_command());
     write_debug_memory(GoingAddr, 0);
     write_debug_memory(ExceptionAddr, 0);
-    expect_abstractcs(1'b1, dm::CmdErrBusy, "exception after a busy error");
+    expect_abstractcs(1'b1, dm::CmdErrorException, "exception after a busy error");
     write_debug_memory(HaltedAddr, 0);
-    expect_abstractcs(1'b0, dm::CmdErrBusy, "command end after a busy error");
+    expect_abstractcs(1'b0, dm::CmdErrorException, "command end after a busy error");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
@@ -494,15 +498,15 @@ module tb_dm_top_multihart_resume #(
   task automatic write_debug_memory(
     input logic [11:0]             address,
     input int unsigned             hart,
-    input logic [BusWidth-1:0]     inactive_wdata = '0
+    input logic [BusWidth-1:0]     inactive_wdata = '0,
+    input logic [BusWidth/8-1:0]   be = 'hf
   );
     @(negedge clk);
     slave_we    = 1'b1;
     slave_req   = 1'b1;
     slave_addr  = BusWidth'(address);
     slave_wdata = BusWidth'(hart) | inactive_wdata;
-    slave_be      = '0;
-    slave_be[3:0] = 4'hf;
+    slave_be    = be;
     @(posedge clk);
     @(negedge clk);
     slave_req   = 1'b0;
