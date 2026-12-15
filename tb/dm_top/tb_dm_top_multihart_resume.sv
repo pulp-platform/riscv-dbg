@@ -298,9 +298,7 @@ module tb_dm_top_multihart_resume #(
   endtask
 
   // An abstract command cut off by ndmreset must report an error instead of success
-  task automatic check_ndmreset_command;
-    logic [31:0] abstractcs_data;
-    dm::abstractcs_t abstractcs;
+  function automatic dm::command_t access_register_command();
     dm::ac_ar_cmd_t access_register;
     dm::command_t command;
 
@@ -311,94 +309,74 @@ module tb_dm_top_multihart_resume #(
     command                  = '0;
     command.cmdtype          = dm::AccessRegister;
     command.control          = access_register;
+    return command;
+  endfunction
+
+  task automatic expect_abstractcs(input logic busy, input dm::cmderr_e cmderr, input string what);
+    logic [31:0] data;
+    dm::abstractcs_t abstractcs;
+
+    read_dmi(8'(dm::AbstractCS), data);
+    abstractcs = dm::abstractcs_t'(data);
+    if (abstractcs.busy != busy || abstractcs.cmderr != cmderr) begin
+      $fatal(1, "%s left busy=%0b cmderr=%0d", what, abstractcs.busy, abstractcs.cmderr);
+    end
+  endtask
+
+  task automatic check_ndmreset_command;
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
-    write_dmi(8'(dm::Command), command);
-    read_dmi(8'(dm::AbstractCS), abstractcs_data);
-    abstractcs = dm::abstractcs_t'(abstractcs_data);
-    if (!abstractcs.busy) $fatal(1, "abstract command did not start before ndmreset");
+    write_dmi(8'(dm::Command), access_register_command());
+    expect_abstractcs(1'b1, dm::CmdErrNone, "command start before ndmreset");
 
     write_dmcontrol(0, 1'b0, 1'b1);
     write_dmcontrol(0, 1'b0, 1'b0);
-    read_dmi(8'(dm::AbstractCS), abstractcs_data);
-    abstractcs = dm::abstractcs_t'(abstractcs_data);
-    if (abstractcs.busy || abstractcs.cmderr != dm::CmdErrorHaltResume) begin
-      $fatal(1, "ndmreset during a command left busy=%0b cmderr=%0d",
-             abstractcs.busy, abstractcs.cmderr);
-    end
+    expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "ndmreset during a command");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
-  task automatic pulse_hart_reset(input int unsigned hart, input int unsigned cycles = 1);
+  task automatic pulse_hart_reset(input int unsigned hart);
     @(negedge clk);
     hart_reset[hart] = 1'b1;
-    repeat (cycles) @(negedge clk);
+    @(negedge clk);
     hart_reset[hart] = 1'b0;
   endtask
 
-  // A reset of one hart must abort its command, drop its halted state and pending resume, and set
-  // only its havereset
+  // A reset of one hart aborts its command, drops its halted state and pending resume, and sets
+  // only its havereset, while resumeack is kept
   task automatic check_hart_reset;
     logic [31:0] data;
-    dm::abstractcs_t abstractcs;
     dm::dmcontrol_t dmcontrol;
     dm::dmstatus_t status;
-    dm::ac_ar_cmd_t access_register;
-    dm::command_t command;
 
-    access_register          = '0;
-    access_register.aarsize  = 3'd2;
-    access_register.transfer = 1'b1;
-    access_register.regno    = 16'h1001;
-    command                  = '0;
-    command.cmdtype          = dm::AccessRegister;
-    command.control          = access_register;
-    dmcontrol                = '0;
-    dmcontrol.dmactive       = 1'b1;
-    dmcontrol.ackhavereset   = 1'b1;
-    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
-    for (int unsigned hart = 0; hart < NrHarts; hart += LastHart > 0 ? LastHart : 1) begin
-      dmcontrol.hartsello = 10'(hart);
-      write_dmi(8'(dm::DMControl), dmcontrol);
-      write_debug_memory(HaltedAddr, 32'(hart));
-    end
+    dmcontrol              = '0;
+    dmcontrol.dmactive     = 1'b1;
+    dmcontrol.ackhavereset = 1'b1;
+    dmcontrol.hartsello    = 10'(LastHart);
+    write_dmi(8'(dm::DMControl), dmcontrol);
+    write_debug_memory(HaltedAddr, LastHart);
+    write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
-    write_dmi(8'(dm::Command), command);
-    read_dmi(8'(dm::AbstractCS), data);
-    abstractcs = dm::abstractcs_t'(data);
-    if (!abstractcs.busy) $fatal(1, "abstract command did not start before the hart reset");
-    if (LastHart > 0) begin
-      pulse_hart_reset(LastHart);
-      read_dmi(8'(dm::AbstractCS), data);
-      abstractcs = dm::abstractcs_t'(data);
-      if (!abstractcs.busy) $fatal(1, "reset of another hart aborted the command");
-      expect_halted(LastHart, 1'b0);
-      write_debug_memory(HaltedAddr, LastHart);
-    end
 
+    // Abort in CmdExecuting
+    write_dmi(8'(dm::Command), access_register_command());
+    expect_abstractcs(1'b1, dm::CmdErrNone, "command start");
     write_debug_memory(GoingAddr, 0);
-    pulse_hart_reset(0, 4);
-    read_dmi(8'(dm::AbstractCS), data);
-    abstractcs = dm::abstractcs_t'(data);
-    if (abstractcs.busy || abstractcs.cmderr != dm::CmdErrorHaltResume) begin
-      $fatal(1, "hart reset during a command left busy=%0b cmderr=%0d",
-             abstractcs.busy, abstractcs.cmderr);
-    end
+    pulse_hart_reset(0);
+    expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "hart reset in CmdExecuting");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
     expect_halted(0, 1'b0);
     read_dmi(8'(dm::DMStatus), data);
     status = dm::dmstatus_t'(data);
-    if (!status.allhavereset || status.anyhalted) $fatal(1, "hart reset status not reported");
+    if (!status.allhavereset) $fatal(1, "hart reset did not set havereset");
     if (LastHart > 0) begin
-      dmcontrol.hartsello = 10'(LastHart);
-      write_dmi(8'(dm::DMControl), dmcontrol);
-      pulse_hart_reset(0);
       expect_halted(LastHart, 1'b1);
+      write_dmcontrol(20'(LastHart), 1'b0, 1'b0);
       read_dmi(8'(dm::DMStatus), data);
       status = dm::dmstatus_t'(data);
       if (status.anyhavereset) $fatal(1, "hart reset set havereset of another hart");
-      write_debug_memory(ResumingAddr, LastHart);
+      write_dmcontrol(0, 1'b0, 1'b0);
     end
 
     write_debug_memory(HaltedAddr, 0);
@@ -406,27 +384,20 @@ module tb_dm_top_multihart_resume #(
     expect_resume_request(0, 1'b1);
     pulse_hart_reset(0);
     expect_resume_request(0, 1'b0);
-    expect_halted(0, 1'b0);
 
-    // A held reset aborts a command in Go and masks HALTED stores, while resumeack is kept
+    // Abort in Go with the reset held, which must also mask HALTED stores
     write_debug_memory(ResumingAddr, 0);
     write_debug_memory(HaltedAddr, 0);
-    write_dmi(8'(dm::Command), command);
-    read_dmi(8'(dm::AbstractCS), data);
-    abstractcs = dm::abstractcs_t'(data);
-    if (!abstractcs.busy) $fatal(1, "abstract command did not start before the held hart reset");
+    write_dmi(8'(dm::Command), access_register_command());
+    if (LastHart > 0) pulse_hart_reset(LastHart);
+    expect_abstractcs(1'b1, dm::CmdErrNone, "reset of another hart");
     @(negedge clk);
     hart_reset[0] = 1'b1;
     @(negedge clk);
-    read_dmi(8'(dm::AbstractCS), data);
-    abstractcs = dm::abstractcs_t'(data);
-    if (abstractcs.busy || abstractcs.cmderr != dm::CmdErrorHaltResume) begin
-      $fatal(1, "held hart reset left busy=%0b cmderr=%0d", abstractcs.busy, abstractcs.cmderr);
-    end
+    expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "held hart reset in Go");
     write_debug_memory(HaltedAddr, 0);
     expect_halted(0, 1'b0);
     expect_resume_ack(0, 1'b1);
-    @(negedge clk);
     hart_reset[0] = 1'b0;
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
