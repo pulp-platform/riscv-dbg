@@ -35,7 +35,7 @@ module dm_csrs #(
   output dm::dmi_resp_t                     dmi_resp_o,
   // global ctrl
   output logic                              ndmreset_o,      // non-debug module reset active-high
-  input  logic                              ndmreset_ack_i,  // non-debug module reset ack pulse
+  input  logic [NrHarts-1:0]                hart_reset_i,    // hart is in reset
   output logic                              dmactive_o,      // 1 -> debug-module is active,
                                                              // 0 -> synchronous re-set
   // hart status
@@ -563,10 +563,8 @@ module dm_csrs #(
       cmderr_d = cmderror_i;
     end
 
-    // set the havereset flag when the ndmreset completed
-    if (ndmreset_ack_i) begin
-      havereset_d = '1;
-    end
+    // A reset outranks a same-cycle ackhavereset
+    havereset_d |= hart_reset_i;
     // -------------
     // System Bus
     // -------------
@@ -613,6 +611,7 @@ module dm_csrs #(
     if (dmcontrol_q.ndmreset || dmcontrol_d.ndmreset) begin
       resume_pending_d = '0;
     end
+    resume_pending_d &= ~hart_reset_i;
 
     // Deactivating the debug module clears all pending actions
     if (dmcontrol_write_accepted && !dmcontrol_write_dmactive) begin

@@ -246,6 +246,7 @@ module tb_top_verilator #(
        .dmactive_o        (                   ), // active debug session TODO
        .debug_req_o       ( dm_debug_req      ),
        .unavailable_i     ( ~SelectableHarts ),
+       .hart_reset_i      ( {NrHarts{~ndmreset_n}} ),
        .hartinfo_i        ( HartInfo          ),
 
        .slave_req_i       ( dm_req            ),

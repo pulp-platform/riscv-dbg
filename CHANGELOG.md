@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+### Changed
+- Replace `ndmreset_ack_i` with a per-hart `hart_reset_i`, driven high while a hart is held in
+  reset from any cause. It sets `havereset`, clears the halted state and pending resume, and aborts
+  an abstract command on that hart (#234)
+  [@phsauter](https://github.com/phsauter)
+
 ## [0.11.0] - 2026-12-15
 ### Added
 - `MaxRegisterAccessWidth` parameter to decouple abstract register width from bus width (#191)

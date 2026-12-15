@@ -14,7 +14,7 @@ module tb_dm_top_sba;
 
   dm_top dut (
     .clk_i(clk), .rst_ni(rst_n), .next_dm_addr_i('0), .testmode_i('0),
-    .ndmreset_o(), .ndmreset_ack_i('0), .dmactive_o(), .debug_req_o(),
+    .ndmreset_o(), .hart_reset_i('0), .dmactive_o(), .debug_req_o(),
     .unavailable_i('0), .hartinfo_i('0),
     .slave_req_i('0), .slave_we_i('0), .slave_addr_i('0), .slave_be_i('0),
     .slave_wdata_i('0), .slave_rdata_o(),

@@ -80,6 +80,8 @@ module dm_obi_top #(
   output logic [NrHarts-1:0]    debug_req_o,     // async debug request
   // communicate whether the hart is unavailable (e.g.: power down)
   input  logic [NrHarts-1:0]    unavailable_i,
+  // hart is in reset: high for at least one cycle while the hart is held in reset
+  input  logic [NrHarts-1:0]    hart_reset_i,
   input  dm::hartinfo_t [NrHarts-1:0]  hartinfo_i,
 
   input  logic                  slave_req_i,
@@ -136,7 +138,7 @@ module dm_obi_top #(
     .next_dm_addr_i          ( '0                    ), // Note exposed at the top yet.
     .testmode_i              ( testmode_i            ),
     .ndmreset_o              ( ndmreset_o            ),
-    .ndmreset_ack_i          ( ndmreset_o            ), // This is currently not exposed yet.
+    .hart_reset_i            ( hart_reset_i          ),
     .dmactive_o              ( dmactive_o            ),
     .debug_req_o             ( debug_req_o           ),
     .unavailable_i           ( unavailable_i         ),

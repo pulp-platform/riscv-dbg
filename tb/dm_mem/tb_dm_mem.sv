@@ -67,6 +67,7 @@ module tb_dm_mem #(
     .ndmreset_i           ( 1'b0                   ),
     .hartsel_i            ( 20'(HartSel)            ),
     .unavailable_i        ( '0                     ),
+    .hart_reset_i         ( '0                     ),
     .haltreq_i            ( '0                     ),
     .resumereq_i          ( '0                     ),
     .clear_resumeack_i    ( '0                     ),
