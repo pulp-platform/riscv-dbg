@@ -40,7 +40,7 @@ module dm_top #(
   input  logic [31:0]           next_dm_addr_i,
   input  logic                  testmode_i,
   output logic                  ndmreset_o,  // non-debug module reset
-  input  logic                  ndmreset_ack_i, // non-debug module reset acknowledgement pulse
+  input  logic [NrHarts-1:0]    hart_reset_i, // hart is in reset, synchronous to clk_i
   output logic                  dmactive_o,  // debug module is active
   output logic [NrHarts-1:0]    debug_req_o, // async debug request
   // communicate whether the hart is unavailable (e.g.: power down)
@@ -133,7 +133,7 @@ module dm_top #(
     .dmi_resp_ready_i,
     .dmi_resp_o,
     .ndmreset_o              ( ndmreset              ),
-    .ndmreset_ack_i          ( ndmreset_ack_i        ),
+    .hart_reset_i,
     .dmactive_o,
     .hartsel_o               ( hartsel               ),
     .hartinfo_i,
@@ -219,6 +219,7 @@ module dm_top #(
     .ndmreset_i              ( ndmreset              ),
     .hartsel_i               ( hartsel               ),
     .unavailable_i,
+    .hart_reset_i,
     .haltreq_i               ( haltreq               ),
     .resumereq_i             ( resumereq             ),
     .clear_resumeack_i       ( clear_resumeack       ),

@@ -32,6 +32,7 @@ module dm_mem #(
   input  logic                             ndmreset_i,
   input  logic [19:0]                      hartsel_i,
   input  logic [NrHarts-1:0]               unavailable_i,
+  input  logic [NrHarts-1:0]               hart_reset_i,
   // from Ctrl and Status register
   input  logic [NrHarts-1:0]               haltreq_i,
   input  logic [NrHarts-1:0]               resumereq_i,
@@ -123,10 +124,13 @@ module dm_mem #(
   assign flags_hart_idx      = {addr_i[DbgAddressBits-1:3], 3'b0} - FlagsBaseAddr;
 
   logic [NrHartsAligned-1:0] resumereq_aligned, halted_q_aligned, halted_aligned;
+  logic [NrHartsAligned-1:0] hart_reset_aligned;
 
   assign resumereq_aligned       = NrHartsAligned'(resumereq_i);
 
-  assign halted_q_aligned        = NrHartsAligned'(halted_q) & ~NrHartsAligned'(unavailable_i);
+  assign hart_reset_aligned      = NrHartsAligned'(hart_reset_i);
+  assign halted_q_aligned        = NrHartsAligned'(halted_q) & ~NrHartsAligned'(unavailable_i) &
+                                   ~hart_reset_aligned;
 
   // distinguish whether we need to forward data from the ROM or the FSM
   // latch the address for this
@@ -201,9 +205,11 @@ module dm_mem #(
     end
 
     // A command cut off by reset must not report success with stale results
-    if (ndmreset_i && state_q != Idle) begin
+    if (state_q != Idle && (ndmreset_i || hart_reset_aligned[cmd_hartsel_q])) begin
       cmderror_valid_o = 1'b1;
       cmderror_o       = dm::CmdErrorHaltResume;
+      state_d          = Idle;
+      go               = 1'b0;
     end
 
     if (!dmactive_i || ndmreset_i) begin
@@ -377,6 +383,7 @@ module dm_mem #(
       // When harts are reset, they are not halted.
       halted_d = '0;
     end
+    halted_d &= ~hart_reset_i;
   end
 
   always_comb begin : p_abstract_cmd_rom

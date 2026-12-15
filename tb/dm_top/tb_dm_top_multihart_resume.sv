@@ -33,7 +33,8 @@ module tb_dm_top_multihart_resume #(
 
   logic clk, rst_n;
 
-  logic ndmreset, ndmreset_ack, dmactive;
+  logic ndmreset, dmactive;
+  logic [NrHarts-1:0] hart_reset;
   logic master_gnt, master_r_valid;
 
   logic        slave_req, slave_we;
@@ -61,7 +62,7 @@ module tb_dm_top_multihart_resume #(
     .next_dm_addr_i         ( '0              ),
     .testmode_i             ( 1'b0            ),
     .ndmreset_o             ( ndmreset        ),
-    .ndmreset_ack_i         ( ndmreset_ack    ),
+    .hart_reset_i           ( hart_reset      ),
     .dmactive_o             ( dmactive        ),
     .debug_req_o            (                 ),
     .unavailable_i          ( unavailable_i   ),
@@ -297,9 +298,7 @@ module tb_dm_top_multihart_resume #(
   endtask
 
   // An abstract command cut off by ndmreset must report an error instead of success
-  task automatic check_ndmreset_command;
-    logic [31:0] abstractcs_data;
-    dm::abstractcs_t abstractcs;
+  function automatic dm::command_t access_register_command();
     dm::ac_ar_cmd_t access_register;
     dm::command_t command;
 
@@ -310,22 +309,100 @@ module tb_dm_top_multihart_resume #(
     command                  = '0;
     command.cmdtype          = dm::AccessRegister;
     command.control          = access_register;
+    return command;
+  endfunction
+
+  task automatic expect_abstractcs(input logic busy, input dm::cmderr_e cmderr, input string what);
+    logic [31:0] data;
+    dm::abstractcs_t abstractcs;
+
+    read_dmi(8'(dm::AbstractCS), data);
+    abstractcs = dm::abstractcs_t'(data);
+    if (abstractcs.busy != busy || abstractcs.cmderr != cmderr) begin
+      $fatal(1, "%s left busy=%0b cmderr=%0d", what, abstractcs.busy, abstractcs.cmderr);
+    end
+  endtask
+
+  task automatic check_ndmreset_command;
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
-    write_dmi(8'(dm::Command), command);
-    read_dmi(8'(dm::AbstractCS), abstractcs_data);
-    abstractcs = dm::abstractcs_t'(abstractcs_data);
-    if (!abstractcs.busy) $fatal(1, "abstract command did not start before ndmreset");
+    write_dmi(8'(dm::Command), access_register_command());
+    expect_abstractcs(1'b1, dm::CmdErrNone, "command start before ndmreset");
 
     write_dmcontrol(0, 1'b0, 1'b1);
     write_dmcontrol(0, 1'b0, 1'b0);
-    read_dmi(8'(dm::AbstractCS), abstractcs_data);
-    abstractcs = dm::abstractcs_t'(abstractcs_data);
-    if (abstractcs.busy || abstractcs.cmderr != dm::CmdErrorHaltResume) begin
-      $fatal(1, "ndmreset during a command left busy=%0b cmderr=%0d",
-             abstractcs.busy, abstractcs.cmderr);
+    expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "ndmreset during a command");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+  endtask
+
+  task automatic pulse_hart_reset(input int unsigned hart);
+    @(negedge clk);
+    hart_reset[hart] = 1'b1;
+    @(negedge clk);
+    hart_reset[hart] = 1'b0;
+  endtask
+
+  // A reset of one hart aborts its command, drops its halted state and pending resume, and sets
+  // only its havereset, while resumeack is kept
+  task automatic check_hart_reset;
+    logic [31:0] data;
+    dm::dmcontrol_t dmcontrol;
+    dm::dmstatus_t status;
+
+    dmcontrol              = '0;
+    dmcontrol.dmactive     = 1'b1;
+    dmcontrol.ackhavereset = 1'b1;
+    dmcontrol.hartsello    = 10'(LastHart);
+    write_dmi(8'(dm::DMControl), dmcontrol);
+    dmcontrol.hartsello    = '0;
+    write_dmi(8'(dm::DMControl), dmcontrol);
+    write_debug_memory(HaltedAddr, LastHart);
+    write_debug_memory(HaltedAddr, 0);
+
+    // Abort in CmdExecuting
+    write_dmi(8'(dm::Command), access_register_command());
+    expect_abstractcs(1'b1, dm::CmdErrNone, "command start");
+    write_debug_memory(GoingAddr, 0);
+    pulse_hart_reset(0);
+    expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "hart reset in CmdExecuting");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    expect_halted(0, 1'b0);
+    read_dmi(8'(dm::DMStatus), data);
+    status = dm::dmstatus_t'(data);
+    if (!status.allhavereset) $fatal(1, "hart reset did not set havereset");
+    if (LastHart > 0) begin
+      expect_halted(LastHart, 1'b1);
+      write_dmcontrol(20'(LastHart), 1'b0, 1'b0);
+      read_dmi(8'(dm::DMStatus), data);
+      status = dm::dmstatus_t'(data);
+      if (status.anyhavereset) $fatal(1, "hart reset set havereset of another hart");
+      write_dmcontrol(0, 1'b0, 1'b0);
     end
+
+    write_debug_memory(HaltedAddr, 0);
+    write_dmcontrol(0, 1'b1, 1'b0);
+    expect_resume_request(0, 1'b1);
+    pulse_hart_reset(0);
+    expect_resume_request(0, 1'b0);
+
+    // Abort in Go with the reset held, which must also mask HALTED stores
+    write_debug_memory(ResumingAddr, 0);
+    write_debug_memory(HaltedAddr, 0);
+    write_dmi(8'(dm::Command), access_register_command());
+    if (LastHart > 0) begin
+      pulse_hart_reset(LastHart);
+      expect_halted(LastHart, 1'b0);
+    end
+    expect_abstractcs(1'b1, dm::CmdErrNone, "command in Go");
+    @(negedge clk);
+    hart_reset[0] = 1'b1;
+    @(negedge clk);
+    expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "held hart reset in Go");
+    write_debug_memory(HaltedAddr, 0);
+    expect_halted(0, 1'b0);
+    expect_resume_ack(0, 1'b1);
+    hart_reset[0] = 1'b0;
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
@@ -665,9 +742,9 @@ module tb_dm_top_multihart_resume #(
     @(negedge clk);
     fork
       begin
-        ndmreset_ack = 1'b1;
+        hart_reset = '1;
         @(negedge clk);
-        ndmreset_ack = 1'b0;
+        hart_reset = '0;
       end
       write_dmi(8'(dm::DMControl), control);
     join
@@ -692,7 +769,7 @@ module tb_dm_top_multihart_resume #(
     slave_wdata = '0;
     slave_be    = '0;
     unavailable_i = '0;
-    ndmreset_ack = 1'b0;
+    hart_reset = '0;
     dmi_req_valid = 1'b0;
     dmi_req       = '0;
     dmi_req.addr  = 7'(dm::DMControl);
@@ -1114,6 +1191,7 @@ module tb_dm_top_multihart_resume #(
     end
 
     check_ndmreset_command();
+    check_hart_reset();
 
     $display("tb_dm_top_multihart_resume: passed");
     $finish;
