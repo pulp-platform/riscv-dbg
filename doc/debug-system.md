@@ -186,6 +186,9 @@ input  logic [NrHarts-1:0]    hart_reset_i,
 output logic                  dmactive_o
 ```
 
+OpenOCD cannot examine a hart that is unavailable, for example one held in reset until a boot hart releases it.
+Declare such harts with `-defer-examine` and run `arp_examine` after their release.
+
 ### Core Interface
 
 The debug system is compatible with any RISC-V-compliant CPU core that supports execution-based debugging according to the RISC-V Debug Specification, Section A.2.
