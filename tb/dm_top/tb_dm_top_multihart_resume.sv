@@ -406,13 +406,17 @@ module tb_dm_top_multihart_resume #(
     expect_resume_ack(0, 1'b1);
     read_dmi(8'(dm::DMStatus), data);
     status = dm::dmstatus_t'(data);
-    if (status.anyhavereset) $fatal(1, "held hart reset set havereset");
+    if (status.anyhavereset || !status.allunavail) begin
+      $fatal(1, "held hart reset set havereset or did not read as unavailable");
+    end
     @(negedge clk);
     hart_reset[0] = 1'b0;
     @(negedge clk);
     read_dmi(8'(dm::DMStatus), data);
     status = dm::dmstatus_t'(data);
-    if (!status.allhavereset) $fatal(1, "hart reset release did not set havereset");
+    if (!status.allhavereset || status.allunavail) begin
+      $fatal(1, "hart reset release did not set havereset or left the hart unavailable");
+    end
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 

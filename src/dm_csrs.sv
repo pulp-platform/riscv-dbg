@@ -210,7 +210,9 @@ module dm_csrs #(
   logic [NrHartsAligned-1:0] havereset_q_aligned, resumeack_aligned, unavailable_aligned,
                              halted_aligned;
   assign resumeack_aligned   = NrHartsAligned'(resumeack_i);
-  assign unavailable_aligned = NrHartsAligned'(unavailable_i) | ~NrHartsAligned'(SelectableHarts);
+  // A hart in reset reads as unavailable, so debuggers wait for its release
+  assign unavailable_aligned = NrHartsAligned'(unavailable_i | hart_reset_i) |
+                               ~NrHartsAligned'(SelectableHarts);
   assign halted_aligned      = NrHartsAligned'(halted_i);
 
   assign havereset_q_aligned = NrHartsAligned'(havereset_q);
