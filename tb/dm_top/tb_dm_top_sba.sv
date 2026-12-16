@@ -152,12 +152,14 @@ module tb_dm_top_sba;
     dmi(dm::DTM_WRITE, dm::SBAddress0, 'h301);
     dmi(dm::DTM_READ, dm::SBData0, 'h1111);
     dmi(dm::DTM_READ, dm::SBAddress0, 'h305);
-    // An unsupported size outranks misalignment
+    // A plain sbdata0 read increments for any size, and an unsupported size outranks misalignment
     sbcs.sberror = 3;
     sbcs.sbreadondata = 0;
     sbcs.sbaccess = 3;
     dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
     sbcs.sberror = 0;
+    dmi(dm::DTM_READ, dm::SBData0, 'h1111);
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h30d);
     dmi(dm::DTM_WRITE, dm::SBData0, 'h3333);
     sbcs.sberror = 4;
     dmi(dm::DTM_READ, dm::SBCS, sbcs);
