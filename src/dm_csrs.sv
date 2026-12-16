@@ -115,7 +115,7 @@ module dm_csrs #(
     halted              = '0;
     haltsum0            = '0;
     hartsel_idx0        = hartsel_o[19:5];
-    halted[NrHarts-1:0] = halted_i & ~unavailable_i & SelectableHarts;
+    halted[NrHarts-1:0] = halted_i & ~(unavailable_i | hart_reset_i) & SelectableHarts;
     halted_reshaped0    = halted;
     if (hartsel_idx0 < 15'((NrHarts-1)/2**5+1)) begin
       haltsum0 = halted_reshaped0[hartsel_idx0];

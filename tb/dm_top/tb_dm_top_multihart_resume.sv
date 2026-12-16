@@ -398,8 +398,11 @@ module tb_dm_top_multihart_resume #(
     end
     expect_abstractcs(1'b1, dm::CmdErrNone, "command in Go");
     @(negedge clk);
-    hart_reset[0] = 1'b1;
-    @(negedge clk);
+    fork
+      hart_reset[0] = 1'b1;
+      read_dmi(8'(dm::HaltSum0), data);
+    join
+    if (data[0]) $fatal(1, "haltsum0 reported a hart in reset as halted");
     expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "held hart reset in Go");
     write_debug_memory(HaltedAddr, 0);
     expect_halted(0, 1'b0);
