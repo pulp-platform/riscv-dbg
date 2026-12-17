@@ -18,7 +18,14 @@
 module dm_csrs #(
   parameter int unsigned        NrHarts          = 1,
   parameter int unsigned        BusWidth         = 32,
-  parameter logic [NrHarts-1:0] SelectableHarts  = {NrHarts{1'b1}}
+  parameter logic [NrHarts-1:0] SelectableHarts  = {NrHarts{1'b1}},
+  // Advertise support for the halt-on-reset sequence in
+  // dmstatus.hasresethaltreq. Leave this at 0 unless the harts actually
+  // honour the request: when hasresethaltreq is set, the Debug
+  // Specification requires a hart with its halt-on-reset request bit set
+  // to enter Debug Mode out of reset, so advertising it on a system that
+  // cannot perform the sequence would be non-compliant.
+  parameter bit                 HasResetHaltReq  = 1'b0
 ) (
   input  logic                              clk_i,           // Clock
   input  logic                              rst_ni,          // Asynchronous reset active low
@@ -49,6 +56,7 @@ module dm_csrs #(
   output logic [NrHarts-1:0]                resumereq_o,     // request hart to resume
   // Clears stale acknowledgements before issuing new resume requests
   output logic [NrHarts-1:0]                clear_resumeack_o,
+  output logic [NrHarts-1:0]                resethaltreq_o,    // halt-on-reset request per hart
 
   output logic                              cmd_valid_o,       // debugger writing to cmd field
   output dm::command_t                      cmd_o,             // abstract command
@@ -184,6 +192,8 @@ module dm_csrs #(
   logic [NrHarts-1:0] havereset_d, havereset_q, hart_reset_q;
   logic [NrHarts-1:0] haltreq_d, haltreq_q;
   logic [NrHarts-1:0] resume_pending_d, resume_pending_q;
+  logic [NrHarts-1:0] resethaltreq_d, resethaltreq_q;
+  logic [HartSelLen-1:0] resethaltsel;
   // program buffer
   logic [dm::ProgBufSize-1:0][31:0] progbuf_d, progbuf_q;
   logic [dm::DataCount-1:0][31:0] data_d, data_d_dmi, data_q;
@@ -276,8 +286,9 @@ module dm_csrs #(
     dmstatus.version = dm::DbgVersion013;
     // no authentication implemented
     dmstatus.authenticated = 1'b1;
-    // we do not support halt-on-reset sequence
-    dmstatus.hasresethaltreq = 1'b0;
+    // halt-on-reset support is advertised only when the integrator has
+    // confirmed the harts honour the request
+    dmstatus.hasresethaltreq = HasResetHaltReq;
     // TODO(zarubaf) things need to change here if we implement the array mask
     dmstatus.allhavereset = havereset_q_aligned[selected_hart];
     dmstatus.anyhavereset = havereset_q_aligned[selected_hart];
@@ -317,6 +328,7 @@ module dm_csrs #(
     resume_pending_d     = resume_pending_q;
     // Acknowledgements retire only the corresponding pending actions
     resume_pending_d    &= ~resumeack_i;
+    resethaltreq_d      = resethaltreq_q;
     cmderr_d            = cmderr_q;
     command_d           = command_q;
     progbuf_d           = progbuf_q;
@@ -335,6 +347,7 @@ module dm_csrs #(
 
     // helper variables
     sbcs = '0;
+    resethaltsel = '0;
 
     // reads
     if (dmi_req_ready_o && dmi_req_valid_i && dtm_op == dm::DTM_READ) begin
@@ -451,6 +464,17 @@ module dm_csrs #(
             haltreq_d[dmcontrol_write_hart] = dmcontrol_write_haltreq;
             if (dmcontrol_d.ackhavereset) begin
               havereset_d[dmcontrol_write_hart] = 1'b0;
+            end
+          end
+          // halt-on-reset: set/clear applies to the hart selected by THIS write
+          resethaltsel = HartSelLen'({dmcontrol_d.hartselhi, dmcontrol_d.hartsello});
+          if (resethaltsel <= HartSelLen'(NrHarts-1)) begin
+            // setresethaltreq writes the bit "unless clrresethaltreq is
+            // simultaneously set to 1", so clear wins on a conflicting write
+            if (dmcontrol_d.clrresethaltreq) begin
+              resethaltreq_d[resethaltsel] = 1'b0;
+            end else if (dmcontrol_d.setresethaltreq) begin
+              resethaltreq_d[resethaltsel] = 1'b1;
             end
           end
         end
@@ -659,6 +683,7 @@ module dm_csrs #(
   assign haltreq_o   = haltreq_q;
   assign resumereq_o = resume_pending_q;
   assign dmactive_o  = dmcontrol_q.dmactive;
+  assign resethaltreq_o = resethaltreq_q;
   assign cmd_o       = command_q;
   assign cmd_valid_o = cmd_valid_q;
   assign progbuf_o   = progbuf_q;
@@ -706,6 +731,7 @@ module dm_csrs #(
       hart_reset_q   <= '0;
       haltreq_q      <= '0;
       resume_pending_q <= '0;
+      resethaltreq_q <= '0;
     end else begin
       sbdrain_q      <= sbdrain_d;
       sbcs_q         <= sbcs_d;
@@ -729,6 +755,7 @@ module dm_csrs #(
         dmcontrol_q.ndmreset         <= '0;
         haltreq_q                    <= '0;
         resume_pending_q             <= '0;
+        resethaltreq_q               <= '0;
         // this is the only write-able bit during reset
         dmcontrol_q.dmactive         <= dmcontrol_d.dmactive;
         cmderr_q                     <= dm::CmdErrNone;
@@ -741,6 +768,7 @@ module dm_csrs #(
         dmcontrol_q                  <= dmcontrol_d;
         haltreq_q                    <= haltreq_d;
         resume_pending_q             <= SelectableHarts & resume_pending_d;
+        resethaltreq_q               <= resethaltreq_d;
         cmderr_q                     <= cmderr_d;
         command_q                    <= command_d;
         cmd_valid_q                  <= cmd_valid_d;

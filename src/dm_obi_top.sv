@@ -69,7 +69,9 @@ module dm_obi_top #(
   // that don't use hart numbers in a contiguous fashion.
   parameter logic [NrHarts-1:0] SelectableHarts        = {NrHarts{1'b1}},
   // Maximum width supported by Access Register commands; must be 32 or 64.
-  parameter int unsigned        MaxRegisterAccessWidth = BusWidth
+  parameter int unsigned        MaxRegisterAccessWidth = BusWidth,
+  // Advertise support for the halt-on-reset sequence; see dm_top.
+  parameter bit                 HasResetHaltReq        = 1'b0
 ) (
   input  logic                  clk_i,           // clock
   // asynchronous reset active low, connect PoR here, not the system reset
@@ -78,6 +80,9 @@ module dm_obi_top #(
   output logic                  ndmreset_o,      // non-debug module reset
   output logic                  dmactive_o,      // debug module is active
   output logic [NrHarts-1:0]    debug_req_o,     // async debug request
+  // Per-hart halt-on-reset request; see dm_top. Leave unconnected
+  // when HasResetHaltReq = 0.
+  output logic [NrHarts-1:0]    resethaltreq_o,
   // communicate whether the hart is unavailable (e.g.: power down)
   input  logic [NrHarts-1:0]    unavailable_i,
   input  logic [NrHarts-1:0]    hart_reset_i, // hart is in reset, synchronous to clk_i
@@ -130,7 +135,8 @@ module dm_obi_top #(
     .BusWidth               ( BusWidth               ),
     .DmBaseAddress          ( DmBaseAddress          ),
     .SelectableHarts        ( SelectableHarts        ),
-    .MaxRegisterAccessWidth ( MaxRegisterAccessWidth )
+    .MaxRegisterAccessWidth ( MaxRegisterAccessWidth ),
+    .HasResetHaltReq        ( HasResetHaltReq        )
   ) i_dm_top (
     .clk_i                   ( clk_i                 ),
     .rst_ni                  ( rst_ni                ),
@@ -140,6 +146,7 @@ module dm_obi_top #(
     .hart_reset_i            ( hart_reset_i          ),
     .dmactive_o              ( dmactive_o            ),
     .debug_req_o             ( debug_req_o           ),
+    .resethaltreq_o          ( resethaltreq_o        ),
     .unavailable_i           ( unavailable_i         ),
     .hartinfo_i              ( hartinfo_i            ),
 
