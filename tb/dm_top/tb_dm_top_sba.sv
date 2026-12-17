@@ -107,7 +107,7 @@ module tb_dm_top_sba;
     dmi(dm::DTM_READ, dm::SBData0, 32'hdead_beef);
     if (bus_req) $fatal(1, "sbdata0 read started a bus access");
     dmi(dm::DTM_READ, dm::SBAddress0, 'h204);
-    // sbbusyerror blocks bus accesses, but sbaddress0 writes and sbdata0 reads still work
+    // sbbusyerror blocks bus accesses and increments, but sbaddress0 writes and sbdata0 reads work
     err = 0;
     other_err = 0;
     rdata = 'h5678;
@@ -126,13 +126,16 @@ module tb_dm_top_sba;
     dmi(dm::DTM_READ, dm::SBCS, sbcs);
     sbcs.sbbusyerror = 0;
     sbcs.sbreadonaddr = 1;
+    sbcs.sbautoincrement = 1;
     dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
     dmi(dm::DTM_WRITE, dm::SBAddress0, 'h300);
     if (bus_req) $fatal(1, "sbaddress0 write started a bus access despite sbbusyerror");
     dmi(dm::DTM_READ, dm::SBAddress0, 'h300);
     dmi(dm::DTM_READ, dm::SBData0, 'h5678);
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h300);
     sbcs.sbbusyerror = 1;
     sbcs.sbreadonaddr = 0;
+    sbcs.sbautoincrement = 0;
     dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
     sbcs.sbbusyerror = 0;
     // A misaligned write sets sberror, after which sbdata0 writes do nothing

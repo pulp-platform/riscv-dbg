@@ -16,9 +16,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   stores outside a command, report `cmderr=3` for `regno` above 0x103f, and ignore flag stores
   without the low word's byte enables (#235) [@phsauter](https://github.com/phsauter)
 - SBA: autoincrement `sbaddress` on `sbdata0` reads without `sbreadondata` or with a misaligned
-  address, ignore `sbdata0` writes while an error is set, allow register accesses while only
-  `sbbusyerror` is set, and report an unsupported size before misalignment
-  (#235) [@phsauter](https://github.com/phsauter)
+  address, gate bus accesses and increments on both error bits, and report an unsupported size
+  before misalignment (#235) [@phsauter](https://github.com/phsauter)
 
 ## [0.11.0] - 2026-12-15
 ### Added

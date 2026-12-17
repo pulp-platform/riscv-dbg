@@ -303,9 +303,7 @@ module dm_mem #(
               halted_d[wdata_hartsel] = 1'b1;
             end
           end
-          GoingAddr: begin
-            going = 1'b1;
-          end
+          GoingAddr: going = &be_i[3:0];
           ResumingAddr: begin
             // clear the halted flag as the hart resumed execution
             if (wdata_hartsel_valid) begin
@@ -313,7 +311,7 @@ module dm_mem #(
             end
           end
           // an exception occurred during execution
-          ExceptionAddr: exception = 1'b1;
+          ExceptionAddr: exception = &be_i[3:0];
           default ;
         endcase
 

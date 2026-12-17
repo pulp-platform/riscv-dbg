@@ -343,11 +343,18 @@ module tb_dm_top_multihart_resume #(
 
   // A cmderr sticks unless an exception replaces busy, and a stray exception store is ignored
   task automatic check_sticky_cmderr;
+    logic [BusWidth-1:0] flags;
+
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
     write_debug_memory(ExceptionAddr, 0);
     expect_abstractcs(1'b0, dm::CmdErrNone, "stray exception");
     write_dmi(8'(dm::Command), access_register_command());
+    write_debug_memory(GoingAddr, 0, '0, '1 << 4);
+    write_debug_memory(ExceptionAddr, 0, '0, '1 << 4);
+    expect_abstractcs(1'b1, dm::CmdErrNone, "exception store without the low word's byte enables");
+    read_debug_memory(12'h400, flags);
+    if (!flags[0]) $fatal(1, "going store without the low word's byte enables cleared go");
     write_debug_memory(GoingAddr, 0);
     write_debug_memory(ExceptionAddr, 0);
     write_debug_memory(HaltedAddr, 0);
