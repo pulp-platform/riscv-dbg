@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Replace `ndmreset_ack_i` with per-hart `hart_reset_i` to report hart resets from any cause (#234)
   [@phsauter](https://github.com/phsauter)
 
+### Fixed
+- Keep `ndmreset_o` low when a `dmcontrol` write clears `dmactive` (#235)
+  [@phsauter](https://github.com/phsauter)
+- Abstract commands: keep the first `cmderr` unless an exception replaces busy, ignore exception
+  stores outside a command, report `cmderr=3` for `regno` above 0x103f, and ignore flag stores
+  without the low word's byte enables (#235) [@phsauter](https://github.com/phsauter)
+- SBA: autoincrement `sbaddress` on `sbdata0` reads without `sbreadondata` or with a misaligned
+  address, gate bus accesses and increments on both error bits, and report an unsupported size
+  before misalignment (#235) [@phsauter](https://github.com/phsauter)
+
 ## [0.11.0] - 2026-12-15
 ### Added
 - `MaxRegisterAccessWidth` parameter to decouple abstract register width from bus width (#191)

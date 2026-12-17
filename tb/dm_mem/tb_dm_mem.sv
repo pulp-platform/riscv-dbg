@@ -185,7 +185,8 @@ module tb_dm_mem #(
   endtask
 
   task automatic check_unsupported(input logic [2:0] size, input logic [15:0] regno,
-                                   input bit postincrement, input bit write = 1'b0);
+                                   input bit postincrement, input bit write = 1'b0,
+                                   input dm::cmderr_e expected = dm::CmdErrNotSupported);
     access_register = '0;
     access_register.transfer = 1'b1;
     access_register.aarsize = size;
@@ -195,8 +196,8 @@ module tb_dm_mem #(
     @(negedge clk);
     cmd_valid = 1'b1;
     #1ns;
-    if (!cmderror_valid || cmderror != dm::CmdErrNotSupported) begin
-      $fatal(1, "command %08x was not rejected as unsupported", command);
+    if (!cmderror_valid || cmderror != expected) begin
+      $fatal(1, "command %08x was not rejected with cmderr %0d", command, expected);
     end
     @(negedge clk);
     cmd_valid = 1'b0;
@@ -295,8 +296,9 @@ module tb_dm_mem #(
     check_64_over_32_data_mapping();
     check_unsupported(3'd0, 16'h1001, 1'b0);
     check_unsupported(3'd1, 16'h1001, 1'b0);
-    check_unsupported(3'd2, 16'h1040, 1'b0);
-    check_unsupported(3'd2, 16'h2000, 1'b0);
+    check_unsupported(3'd2, 16'h1040, 1'b0, 1'b0, dm::CmdErrorException);
+    check_unsupported(3'd2, 16'hc000, 1'b0, 1'b0, dm::CmdErrorException);
+    check_unsupported(3'd2, 16'h1040, 1'b1);
     check_unsupported(3'd2, 16'h1001, 1'b1);
     check_unsupported(3'd2, 16'h07b2, 1'b0);
     check_unsupported(3'd2, 16'h07b2, 1'b0, 1'b1);

@@ -4,7 +4,7 @@
 
 module tb_dm_top_sba;
   logic clk = 0;
-  logic rst_n, valid, ready, resp_valid;
+  logic rst_n, valid, ready, resp_valid, ndmreset;
   dm::dmi_req_t req;
   dm::dmi_resp_t resp;
   logic bus_req, bus_we, grant, rvalid, err, other_err;
@@ -14,7 +14,7 @@ module tb_dm_top_sba;
 
   dm_top dut (
     .clk_i(clk), .rst_ni(rst_n), .next_dm_addr_i('0), .testmode_i('0),
-    .ndmreset_o(), .hart_reset_i('0), .dmactive_o(), .debug_req_o(),
+    .ndmreset_o(ndmreset), .hart_reset_i('0), .dmactive_o(), .debug_req_o(),
     .unavailable_i('0), .hartinfo_i('0),
     .slave_req_i('0), .slave_we_i('0), .slave_addr_i('0), .slave_be_i('0),
     .slave_wdata_i('0), .slave_rdata_o(),
@@ -53,6 +53,10 @@ module tb_dm_top_sba;
     rdata = '0;
     repeat (3) @(negedge clk);
     rst_n = 1;
+    dmi(dm::DTM_WRITE, dm::DMControl, 1);
+    // Clearing dmactive resets ndmreset with the rest of the DM
+    dmi(dm::DTM_WRITE, dm::DMControl, 'h2);
+    if (ndmreset) $fatal(1, "Clearing dmactive pulsed ndmreset");
     dmi(dm::DTM_WRITE, dm::DMControl, 1);
     for (int mode = 0; mode < 3; mode++) begin
       for (int fault = 0; fault < 3; fault++) begin
@@ -96,6 +100,72 @@ module tb_dm_top_sba;
         dmi(dm::DTM_READ, dm::SBData0, mode == 0 ? 'h1234 : 32'hdead_beef);
       end
     end
+    // Without sbreadondata, an sbdata0 read only increments sbaddress
+    sbcs.sbautoincrement = 1;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    dmi(dm::DTM_WRITE, dm::SBAddress0, 'h200);
+    dmi(dm::DTM_READ, dm::SBData0, 32'hdead_beef);
+    if (bus_req) $fatal(1, "sbdata0 read started a bus access");
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h204);
+    // sbbusyerror blocks bus accesses and increments, but sbaddress0 writes and sbdata0 reads work
+    err = 0;
+    other_err = 0;
+    rdata = 'h5678;
+    sbcs.sberror = 0;
+    sbcs.sbautoincrement = 0;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h5678);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h9abc);
+    grant = 1;
+    @(negedge clk);
+    grant = 0;
+    rvalid = 1;
+    @(negedge clk);
+    rvalid = 0;
+    sbcs.sbbusyerror = 1;
+    dmi(dm::DTM_READ, dm::SBCS, sbcs);
+    sbcs.sbbusyerror = 0;
+    sbcs.sbreadonaddr = 1;
+    sbcs.sbautoincrement = 1;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    dmi(dm::DTM_WRITE, dm::SBAddress0, 'h300);
+    if (bus_req) $fatal(1, "sbaddress0 write started a bus access despite sbbusyerror");
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h300);
+    dmi(dm::DTM_READ, dm::SBData0, 'h5678);
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h300);
+    sbcs.sbbusyerror = 1;
+    sbcs.sbreadonaddr = 0;
+    sbcs.sbautoincrement = 0;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    sbcs.sbbusyerror = 0;
+    // A misaligned write sets sberror, after which sbdata0 writes do nothing
+    dmi(dm::DTM_WRITE, dm::SBAddress0, 'h301);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h1111);
+    sbcs.sberror = 3;
+    dmi(dm::DTM_READ, dm::SBCS, sbcs);
+    dmi(dm::DTM_WRITE, dm::SBAddress0, 'h300);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h2222);
+    if (bus_req) $fatal(1, "sbdata0 write started a bus access despite sberror");
+    dmi(dm::DTM_READ, dm::SBData0, 'h1111);
+    // A misaligned read triggered by sbdata0 still increments sbaddress
+    sbcs.sbreadondata = 1;
+    sbcs.sbautoincrement = 1;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    sbcs.sberror = 0;
+    dmi(dm::DTM_WRITE, dm::SBAddress0, 'h301);
+    dmi(dm::DTM_READ, dm::SBData0, 'h1111);
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h305);
+    // A plain sbdata0 read increments for any size, and an unsupported size outranks misalignment
+    sbcs.sberror = 3;
+    sbcs.sbreadondata = 0;
+    sbcs.sbaccess = 3;
+    dmi(dm::DTM_WRITE, dm::SBCS, sbcs);
+    sbcs.sberror = 0;
+    dmi(dm::DTM_READ, dm::SBData0, 'h1111);
+    dmi(dm::DTM_READ, dm::SBAddress0, 'h30d);
+    dmi(dm::DTM_WRITE, dm::SBData0, 'h3333);
+    sbcs.sberror = 4;
+    dmi(dm::DTM_READ, dm::SBCS, sbcs);
     $display("tb_dm_top_sba: passed");
     $finish;
   end

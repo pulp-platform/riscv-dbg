@@ -107,7 +107,7 @@ module dm_mem #(
   logic               go, going;
 
   logic exception;
-  logic unsupported_command;
+  logic unsupported_command, missing_register;
 
   logic [63:0] rom_rdata;
   logic [63:0] rdata_d, rdata_q;
@@ -120,7 +120,8 @@ module dm_mem #(
 
   assign hartsel             = hartsel_i[HartSelLen-1:0];
   assign wdata_hartsel       = wdata_i[HartSelLen-1:0];
-  assign wdata_hartsel_valid = wdata_i[31:0] <= 32'(NrHarts - 1);
+  // Flag stores carry the hart ID in the low word
+  assign wdata_hartsel_valid = &be_i[3:0] && wdata_i[31:0] <= 32'(NrHarts - 1);
   assign flags_hart_idx      = {addr_i[DbgAddressBits-1:3], 3'b0} - FlagsBaseAddr;
 
   logic [NrHartsAligned-1:0] resumereq_aligned, halted_q_aligned, halted_aligned;
@@ -196,10 +197,11 @@ module dm_mem #(
     // in subsequent writes to abstractcs
     if (unsupported_command && cmd_valid_i) begin
       cmderror_valid_o = 1'b1;
-      cmderror_o = dm::CmdErrNotSupported;
+      cmderror_o = missing_register ? dm::CmdErrorException : dm::CmdErrNotSupported;
     end
 
-    if (exception) begin
+    // An exception store outside a command is stray and must not set cmderr
+    if (exception && state_q != Idle) begin
       cmderror_valid_o = 1'b1;
       cmderror_o = dm::CmdErrorException;
     end
@@ -301,9 +303,7 @@ module dm_mem #(
               halted_d[wdata_hartsel] = 1'b1;
             end
           end
-          GoingAddr: begin
-            going = 1'b1;
-          end
+          GoingAddr: going = &be_i[3:0];
           ResumingAddr: begin
             // clear the halted flag as the hart resumed execution
             if (wdata_hartsel_valid) begin
@@ -311,7 +311,7 @@ module dm_mem #(
             end
           end
           // an exception occurred during execution
-          ExceptionAddr: exception = 1'b1;
+          ExceptionAddr: exception = &be_i[3:0];
           default ;
         endcase
 
@@ -389,6 +389,7 @@ module dm_mem #(
   always_comb begin : p_abstract_cmd_rom
     // this abstract command is currently unsupported
     unsupported_command = 1'b0;
+    missing_register    = 1'b0;
     // default memory
     // if ac_ar.transfer is not set then we can take a shortcut to the program buffer
     abstract_cmd[0][31:0]  = dm::illegal();
@@ -412,10 +413,15 @@ module dm_mem #(
       // --------------------
       dm::AccessRegister: begin
         if (ac_ar.aarpostincrement || (ac_ar.transfer &&
-            (ac_ar.aarsize < 3'd2 || 32'(ac_ar.aarsize) >= MaxAar || ac_ar.regno > 16'h103f ||
+            (ac_ar.aarsize < 3'd2 || 32'(ac_ar.aarsize) >= MaxAar ||
              ac_ar.regno == 16'(dm::CSR_DSCRATCH0) ||
              (HasSndScratch && ac_ar.regno == 16'(dm::CSR_DSCRATCH1))))) begin
           unsupported_command = 1'b1;
+          abstract_cmd[0][31:0] = dm::ebreak();
+        end else if (ac_ar.transfer && ac_ar.regno > 16'h103f) begin
+          // Reserved and custom regno values name no register (Debug 0.13.2 §3.6.1.1)
+          unsupported_command   = 1'b1;
+          missing_register      = 1'b1;
           abstract_cmd[0][31:0] = dm::ebreak();
         end else if (!ac_ar.transfer) begin
           abstract_cmd[0][31:0] = dm::ebreak();

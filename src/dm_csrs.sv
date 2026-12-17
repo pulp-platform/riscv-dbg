@@ -177,6 +177,7 @@ module dm_csrs #(
   dm::sbcs_t          sbcs_d, sbcs_q;
   dm::sbcs_t          sbcs_rdata;
   logic               sbreset, sbdrain_d, sbdrain_q;
+  logic               sbclear;
   logic [63:0]        sbaddr_d, sbaddr_q;
   logic [63:0]        sbdata_d, sbdata_q;
 
@@ -196,6 +197,8 @@ module dm_csrs #(
   assign dmi_req_ready_o      = ~resp_queue_full;
   assign resp_queue_push      = dmi_req_valid_i & dmi_req_ready_o;
   // SBA
+  // A pending sberror or sbbusyerror blocks new bus accesses
+  assign sbclear = sbcs_q.sberror == '0 && !sbcs_q.sbbusyerror;
   assign sbautoincrement_o = sbcs_q.sbautoincrement;
   assign sbreadonaddr_o    = sbcs_q.sbreadonaddr;
   assign sbreadondata_o    = sbcs_q.sbreadondata;
@@ -387,18 +390,22 @@ module dm_csrs #(
         end
         dm::SBData0: begin
           // access while the SBA was busy
-          if (sbbusy_i || sbcs_q.sbbusyerror) begin
+          if (sbbusy_i) begin
             sbcs_d.sbbusyerror = 1'b1;
           end else begin
-            sbdata_read_valid_o = (sbcs_q.sberror == '0);
+            sbdata_read_valid_o = sbclear;
             resp_queue_inp.data = sbdata_q[31:0];
+            // The read increments sbaddress even without a bus read (Debug 0.13.2 §3.12.23)
+            if (sbclear && sbcs_q.sbautoincrement && !sbcs_q.sbreadondata) begin
+              sbaddr_d = sbaddr_q + (64'd1 << sbcs_q.sbaccess);
+            end
           end
         end
         dm::SBData1: begin
           // sbdata1 is present only if sbaccess64 or sbaccess128 is set
           if (BusWidth >= 64) begin
             // access while the SBA was busy
-            if (sbbusy_i || sbcs_q.sbbusyerror) begin
+            if (sbbusy_i) begin
               sbcs_d.sbbusyerror = 1'b1;
             end else begin
               resp_queue_inp.data = sbdata_q[63:32];
@@ -435,6 +442,8 @@ module dm_csrs #(
           end else begin
             dmcontrol_d = dmi_req_i.data;
           end
+          // Clearing dmactive resets all other fields, so ndmreset must not pulse
+          if (!dmi_req_i.data[0]) dmcontrol_d = '0;
           if (!cmdbusy && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
               dmcontrol_write_hart_valid && SelectableHarts[dmcontrol_write_hart]) begin
             haltreq_d[dmcontrol_write_hart] = dmcontrol_write_haltreq;
@@ -517,18 +526,18 @@ module dm_csrs #(
         end
         dm::SBAddress0: begin
           // access while the SBA was busy
-          if (sbbusy_i || sbcs_q.sbbusyerror) begin
+          if (sbbusy_i) begin
             sbcs_d.sbbusyerror = 1'b1;
           end else begin
             sbaddr_d[31:0] = dmi_req_i.data;
-            sbaddress_write_valid_o = (sbcs_q.sberror == '0);
+            sbaddress_write_valid_o = sbclear;
           end
         end
         dm::SBAddress1: begin
           // sbaddress1 is present only if sbasize > 32
           if (BusWidth > 32) begin
             // access while the SBA was busy
-            if (sbbusy_i || sbcs_q.sbbusyerror) begin
+            if (sbbusy_i) begin
               sbcs_d.sbbusyerror = 1'b1;
             end else begin
               sbaddr_d[63:32] = dmi_req_i.data;
@@ -537,18 +546,19 @@ module dm_csrs #(
         end
         dm::SBData0: begin
           // access while the SBA was busy
-          if (sbbusy_i || sbcs_q.sbbusyerror) begin
-           sbcs_d.sbbusyerror = 1'b1;
-          end else begin
+          if (sbbusy_i) begin
+            sbcs_d.sbbusyerror = 1'b1;
+          // With an error pending, sbdata0 accesses do nothing (Debug 0.13.2 §3.12.23)
+          end else if (sbclear) begin
             sbdata_d[31:0] = dmi_req_i.data;
-            sbdata_write_valid_o = (sbcs_q.sberror == '0);
+            sbdata_write_valid_o = 1'b1;
           end
         end
         dm::SBData1: begin
           // sbdata1 is present only if sbaccess64 or sbaccess128 is set
           if (BusWidth >= 64) begin
             // access while the SBA was busy
-            if (sbbusy_i || sbcs_q.sbbusyerror) begin
+            if (sbbusy_i) begin
               sbcs_d.sbbusyerror = 1'b1;
             end else begin
               sbdata_d[63:32] = dmi_req_i.data;
@@ -558,8 +568,9 @@ module dm_csrs #(
         default:;
       endcase
     end
-    // hart threw a command error and has precedence over bus writes
-    if (cmderror_valid_i) begin
+    // An exception keeps the sticky busy bit, so it may replace busy (Debug 0.13.2 §3.12.6)
+    if (cmderror_valid_i && (cmderr_q == dm::CmdErrNone ||
+        (cmderr_q == dm::CmdErrBusy && cmderror_i == dm::CmdErrorException))) begin
       cmderr_d = cmderror_i;
     end
 

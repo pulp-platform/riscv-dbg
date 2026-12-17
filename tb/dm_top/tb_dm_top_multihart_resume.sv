@@ -18,9 +18,10 @@ module tb_dm_top_multihart_resume #(
       (NrHarts == 3) ? NrHarts'(3'b101) : '1
 );
 
-  localparam logic [11:0] HaltedAddr   = 12'h100;
-  localparam logic [11:0] GoingAddr    = 12'h108;
-  localparam logic [11:0] ResumingAddr = 12'h110;
+  localparam logic [11:0] HaltedAddr    = 12'h100;
+  localparam logic [11:0] GoingAddr     = 12'h108;
+  localparam logic [11:0] ResumingAddr  = 12'h110;
+  localparam logic [11:0] ExceptionAddr = 12'h118;
   localparam int unsigned HartOne = (NrHarts > 1) ? 1 : 0;
   localparam int unsigned HartTwo = (NrHarts > 2) ? 2 : 0;
   localparam int unsigned LastHart = NrHarts - 1;
@@ -297,7 +298,6 @@ module tb_dm_top_multihart_resume #(
     end
   endtask
 
-  // An abstract command cut off by ndmreset must report an error instead of success
   function automatic dm::command_t access_register_command();
     dm::ac_ar_cmd_t access_register;
     dm::command_t command;
@@ -323,6 +323,7 @@ module tb_dm_top_multihart_resume #(
     end
   endtask
 
+  // An abstract command cut off by ndmreset must report an error instead of success
   task automatic check_ndmreset_command;
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b0, 1'b0);
@@ -333,6 +334,45 @@ module tb_dm_top_multihart_resume #(
     write_dmcontrol(0, 1'b0, 1'b1);
     write_dmcontrol(0, 1'b0, 1'b0);
     expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "ndmreset during a command");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+
+    // A flag store outside the low word carries no hart ID
+    write_debug_memory(HaltedAddr, 0, '0, '1 << 4);
+    expect_halted(0, 1'b0);
+  endtask
+
+  // A cmderr sticks unless an exception replaces busy, and a stray exception store is ignored
+  task automatic check_sticky_cmderr;
+    logic [BusWidth-1:0] flags;
+
+    write_debug_memory(HaltedAddr, 0);
+    write_dmcontrol(0, 1'b0, 1'b0);
+    write_debug_memory(ExceptionAddr, 0);
+    expect_abstractcs(1'b0, dm::CmdErrNone, "stray exception");
+    write_dmi(8'(dm::Command), access_register_command());
+    write_debug_memory(GoingAddr, 0, '0, '1 << 4);
+    write_debug_memory(ExceptionAddr, 0, '0, '1 << 4);
+    expect_abstractcs(1'b1, dm::CmdErrNone, "exception store without the low word's byte enables");
+    read_debug_memory(12'h400, flags);
+    if (!flags[0]) $fatal(1, "going store without the low word's byte enables cleared go");
+    write_debug_memory(GoingAddr, 0);
+    write_debug_memory(ExceptionAddr, 0);
+    write_debug_memory(HaltedAddr, 0);
+    expect_abstractcs(1'b0, dm::CmdErrorException, "exception in a command");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    write_dmi(8'(dm::Command), access_register_command());
+    write_dmi(8'(dm::Command), access_register_command());
+    expect_abstractcs(1'b1, dm::CmdErrBusy, "command while busy");
+    write_debug_memory(GoingAddr, 0);
+    write_debug_memory(ExceptionAddr, 0);
+    expect_abstractcs(1'b1, dm::CmdErrorException, "exception after a busy error");
+    write_debug_memory(HaltedAddr, 0);
+    expect_abstractcs(1'b0, dm::CmdErrorException, "command end after a busy error");
+    write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    write_dmi(8'(dm::Command), access_register_command());
+    write_dmi(8'(dm::Command), access_register_command());
+    pulse_hart_reset(0);
+    expect_abstractcs(1'b0, dm::CmdErrBusy, "hart reset after a busy error");
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
@@ -471,15 +511,15 @@ module tb_dm_top_multihart_resume #(
   task automatic write_debug_memory(
     input logic [11:0]             address,
     input int unsigned             hart,
-    input logic [BusWidth-1:0]     inactive_wdata = '0
+    input logic [BusWidth-1:0]     inactive_wdata = '0,
+    input logic [BusWidth/8-1:0]   be = 'hf
   );
     @(negedge clk);
     slave_we    = 1'b1;
     slave_req   = 1'b1;
     slave_addr  = BusWidth'(address);
     slave_wdata = BusWidth'(hart) | inactive_wdata;
-    slave_be      = '0;
-    slave_be[3:0] = 4'hf;
+    slave_be    = be;
     @(posedge clk);
     @(negedge clk);
     slave_req   = 1'b0;
@@ -1192,6 +1232,7 @@ module tb_dm_top_multihart_resume #(
 
     check_ndmreset_command();
     check_hart_reset();
+    check_sticky_cmderr();
 
     $display("tb_dm_top_multihart_resume: passed");
     $finish;
