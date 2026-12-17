@@ -115,7 +115,7 @@ module dm_csrs #(
     halted              = '0;
     haltsum0            = '0;
     hartsel_idx0        = hartsel_o[19:5];
-    halted[NrHarts-1:0] = halted_i & ~unavailable_i & SelectableHarts;
+    halted[NrHarts-1:0] = halted_i & ~(unavailable_i | hart_reset_i) & SelectableHarts;
     halted_reshaped0    = halted;
     if (hartsel_idx0 < 15'((NrHarts-1)/2**5+1)) begin
       haltsum0 = halted_reshaped0[hartsel_idx0];
@@ -181,7 +181,7 @@ module dm_csrs #(
   logic [63:0]        sbaddr_d, sbaddr_q;
   logic [63:0]        sbdata_d, sbdata_q;
 
-  logic [NrHarts-1:0] havereset_d, havereset_q;
+  logic [NrHarts-1:0] havereset_d, havereset_q, hart_reset_q;
   logic [NrHarts-1:0] haltreq_d, haltreq_q;
   logic [NrHarts-1:0] resume_pending_d, resume_pending_q;
   // program buffer
@@ -213,7 +213,9 @@ module dm_csrs #(
   logic [NrHartsAligned-1:0] havereset_q_aligned, resumeack_aligned, unavailable_aligned,
                              halted_aligned;
   assign resumeack_aligned   = NrHartsAligned'(resumeack_i);
-  assign unavailable_aligned = NrHartsAligned'(unavailable_i) | ~NrHartsAligned'(SelectableHarts);
+  // A hart in reset reads as unavailable, so debuggers wait for its release
+  assign unavailable_aligned = NrHartsAligned'(unavailable_i | hart_reset_i) |
+                               ~NrHartsAligned'(SelectableHarts);
   assign halted_aligned      = NrHartsAligned'(halted_i);
 
   assign havereset_q_aligned = NrHartsAligned'(havereset_q);
@@ -574,8 +576,9 @@ module dm_csrs #(
       cmderr_d = cmderror_i;
     end
 
-    // A reset outranks a same-cycle ackhavereset
-    havereset_d |= hart_reset_i;
+    // Set on release so that debuggers waiting for havereset find the hart out of reset;
+    // the release outranks a same-cycle ackhavereset
+    havereset_d |= hart_reset_q & ~hart_reset_i;
     // -------------
     // System Bus
     // -------------
@@ -700,6 +703,7 @@ module dm_csrs #(
       sbaddr_q       <= '0;
       sbdata_q       <= '0;
       havereset_q    <= '1;
+      hart_reset_q   <= '0;
       haltreq_q      <= '0;
       resume_pending_q <= '0;
     end else begin
@@ -708,6 +712,7 @@ module dm_csrs #(
       sbaddr_q       <= sbaddr_d;
       sbdata_q       <= sbdata_d;
       havereset_q    <= SelectableHarts & havereset_d;
+      hart_reset_q   <= hart_reset_i;
       // synchronous re-set of debug module, active-low, except for dmactive
       if (!dmcontrol_q.dmactive) begin
         dmcontrol_q.haltreq          <= '0;

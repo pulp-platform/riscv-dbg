@@ -429,6 +429,8 @@ module tb_dm_top_multihart_resume #(
     // Abort in Go with the reset held, which must also mask HALTED stores
     write_debug_memory(ResumingAddr, 0);
     write_debug_memory(HaltedAddr, 0);
+    // havereset appears on release, so a debugger cannot acknowledge a reset still in progress
+    write_dmi(8'(dm::DMControl), dmcontrol);
     write_dmi(8'(dm::Command), access_register_command());
     if (LastHart > 0) begin
       pulse_hart_reset(LastHart);
@@ -436,13 +438,28 @@ module tb_dm_top_multihart_resume #(
     end
     expect_abstractcs(1'b1, dm::CmdErrNone, "command in Go");
     @(negedge clk);
-    hart_reset[0] = 1'b1;
-    @(negedge clk);
+    fork
+      hart_reset[0] = 1'b1;
+      read_dmi(8'(dm::HaltSum0), data);
+    join
+    if (data[0]) $fatal(1, "haltsum0 reported a hart in reset as halted");
     expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "held hart reset in Go");
     write_debug_memory(HaltedAddr, 0);
     expect_halted(0, 1'b0);
     expect_resume_ack(0, 1'b1);
+    read_dmi(8'(dm::DMStatus), data);
+    status = dm::dmstatus_t'(data);
+    if (status.anyhavereset || !status.allunavail) begin
+      $fatal(1, "held hart reset set havereset or did not read as unavailable");
+    end
+    @(negedge clk);
     hart_reset[0] = 1'b0;
+    @(negedge clk);
+    read_dmi(8'(dm::DMStatus), data);
+    status = dm::dmstatus_t'(data);
+    if (!status.allhavereset || status.allunavail) begin
+      $fatal(1, "hart reset release did not set havereset or left the hart unavailable");
+    end
     write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
   endtask
 
@@ -779,6 +796,7 @@ module tb_dm_top_multihart_resume #(
       end
     end
 
+    // The release outranks an ackhavereset accepted in the same cycle
     @(negedge clk);
     fork
       begin
@@ -786,7 +804,10 @@ module tb_dm_top_multihart_resume #(
         @(negedge clk);
         hart_reset = '0;
       end
-      write_dmi(8'(dm::DMControl), control);
+      begin
+        @(negedge clk);
+        write_dmi(8'(dm::DMControl), control);
+      end
     join
     read_dmi(8'(dm::DMStatus), status);
     if (!status.allhavereset) $fatal(1, "Reset completion lost to ackhavereset");
