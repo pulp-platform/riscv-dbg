@@ -56,10 +56,10 @@ package dm;
     AbstractCS   = 8'h16,
     Command      = 8'h17,
     AbstractAuto = 8'h18,
-    DevTreeAddr0 = 8'h19,
-    DevTreeAddr1 = 8'h1A,
-    DevTreeAddr2 = 8'h1B,
-    DevTreeAddr3 = 8'h1C,
+    ConfStrPtr0  = 8'h19,
+    ConfStrPtr1  = 8'h1A,
+    ConfStrPtr2  = 8'h1B,
+    ConfStrPtr3  = 8'h1C,
     NextDM       = 8'h1D,
     ProgBuf0     = 8'h20,
     ProgBuf1     = 8'h21,
@@ -117,7 +117,7 @@ package dm;
     logic         authenticated;
     logic         authbusy;
     logic         hasresethaltreq;
-    logic         devtreevalid;
+    logic         confstrptrvalid;
     logic [3:0]   version;
   } dmstatus_t;
 

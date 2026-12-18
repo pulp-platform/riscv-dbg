@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 ### Changed
+- Rename `devtreevalid` to `confstrptrvalid` and `DevTreeAddr0`-`3` to `ConfStrPtr0`-`3`
+  to match Debug Spec 0.13.2 (no change in behavior)
 - Replace `ndmreset_ack_i` with per-hart `hart_reset_i` to report hart resets from any cause;
   a hart in reset reads as unavailable and its release sets `havereset` (#234, #236)
   [@phsauter](https://github.com/phsauter)
