@@ -54,6 +54,7 @@ module dm_mem #(
   output logic                             cmderror_valid_o,
   output dm::cmderr_e                      cmderror_o,
   output logic                             cmdbusy_o,
+  input  logic                             cmddrain_i,   // command belongs to an ended session
   // data interface
 
   // SRAM interface
@@ -124,14 +125,21 @@ module dm_mem #(
   assign wdata_hartsel_valid = &be_i[3:0] && wdata_i[31:0] <= 32'(NrHarts - 1);
   assign flags_hart_idx      = {addr_i[DbgAddressBits-1:3], 3'b0} - FlagsBaseAddr;
 
-  logic [NrHartsAligned-1:0] resumereq_aligned, halted_q_aligned, halted_aligned;
+  logic [NrHartsAligned-1:0] resumereq_aligned, halted_q_aligned, halted_aligned, resumed_aligned;
   logic [NrHartsAligned-1:0] hart_reset_aligned;
 
   assign resumereq_aligned       = NrHartsAligned'(resumereq_i);
 
+  always_comb begin : p_resumed
+    resumed_aligned = '0;
+    if (req_i && we_i && addr_i[DbgAddressBits-1:0] == ResumingAddr && wdata_hartsel_valid) begin
+      resumed_aligned[wdata_hartsel] = 1'b1;
+    end
+  end
+
   assign hart_reset_aligned      = NrHartsAligned'(hart_reset_i);
   assign halted_q_aligned        = NrHartsAligned'(halted_q) & ~NrHartsAligned'(unavailable_i) &
-                                   ~hart_reset_aligned;
+                                   ~hart_reset_aligned & ~resumed_aligned;
 
   // distinguish whether we need to forward data from the ROM or the FSM
   // latch the address for this
@@ -206,15 +214,24 @@ module dm_mem #(
       cmderror_o = dm::CmdErrorException;
     end
 
-    // A command cut off by reset must not report success with stale results
-    if (state_q != Idle && (ndmreset_i || hart_reset_aligned[cmd_hartsel_q])) begin
-      cmderror_valid_o = 1'b1;
+    // The hart may still execute the command of an ended session, so hold the state that selects
+    // its instructions until its next Halted store. Debug memory accesses arrive in order.
+    if (!dmactive_i || cmddrain_i) begin
+      cmderror_valid_o = 1'b0;
+      state_d          = halted_aligned[cmd_hartsel_q] ? Idle : state_q;
+      go               = 1'b0;
+    end
+
+    // A command cut off by a reset or a late resume must not report success with stale results
+    if (state_q != Idle && (ndmreset_i || hart_reset_aligned[cmd_hartsel_q] ||
+                            resumed_aligned[cmd_hartsel_q])) begin
+      cmderror_valid_o = dmactive_i && !cmddrain_i;
       cmderror_o       = dm::CmdErrorHaltResume;
       state_d          = Idle;
       go               = 1'b0;
     end
 
-    if (!dmactive_i || ndmreset_i) begin
+    if (ndmreset_i) begin
       state_d = Idle;
       go      = 1'b0;
     end
@@ -271,10 +288,8 @@ module dm_mem #(
 
     resuming_d &= ~clear_resumeack_i;
 
-    if (req_i && we_i && addr_i[DbgAddressBits-1:0] == ResumingAddr &&
-        wdata_hartsel_valid) begin
-      resuming_d[wdata_hartsel] = 1'b1;
-    end
+    // Reset cancels a resume, so a store that arrives during it acknowledges nothing
+    if (!ndmreset_i) resuming_d |= NrHarts'(resumed_aligned) & ~hart_reset_i;
 
     if (!dmactive_i) begin
       resuming_d = '0;
@@ -304,12 +319,6 @@ module dm_mem #(
             end
           end
           GoingAddr: going = &be_i[3:0];
-          ResumingAddr: begin
-            // clear the halted flag as the hart resumed execution
-            if (wdata_hartsel_valid) begin
-              halted_d[wdata_hartsel] = 1'b0;
-            end
-          end
           // an exception occurred during execution
           ExceptionAddr: exception = &be_i[3:0];
           default ;
@@ -320,19 +329,11 @@ module dm_mem #(
         unique case (addr_i[DbgAddressBits-1:0]) inside
           // variable ROM content
           WhereToAddr: begin
-            // variable jump to abstract cmd, program_buffer or resume
-            if (wdata_hartsel_valid && resumereq_aligned[wdata_hartsel]) begin
-              rdata_d = {32'b0, dm::jal('0, 21'(dm::ResumeAddress[11:0])-21'(WhereToAddr))};
-            end
-
-            // there is a command active so jump there
-            if (cmdbusy_o) begin
-              if (state_q inside {GoProgBuf, ProgBufExecuting}) begin
-                rdata_d = {32'b0, dm::jal('0, 21'(ProgBufBaseAddr)-21'(WhereToAddr))};
-              // this is a legit abstract cmd -> execute it
-              end else begin
-                rdata_d = {32'b0, dm::jal('0, 21'(AbstractCmdBaseAddr)-21'(WhereToAddr))};
-              end
+            // Harts get here only after Go; the ROM handles resume on its own.
+            if (state_q inside {GoProgBuf, ProgBufExecuting}) begin
+              rdata_d = {32'b0, dm::jal('0, 21'(ProgBufBaseAddr)-21'(WhereToAddr))};
+            end else begin
+              rdata_d = {32'b0, dm::jal('0, 21'(AbstractCmdBaseAddr)-21'(WhereToAddr))};
             end
           end
 
@@ -383,7 +384,7 @@ module dm_mem #(
       // When harts are reset, they are not halted.
       halted_d = '0;
     end
-    halted_d &= ~hart_reset_i;
+    halted_d &= ~hart_reset_i & ~NrHarts'(resumed_aligned);
   end
 
   always_comb begin : p_abstract_cmd_rom

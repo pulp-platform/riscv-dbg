@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - SBA: autoincrement `sbaddress` on `sbdata0` reads without `sbreadondata` or with a misaligned
   address, gate bus accesses and increments on both error bits, and report an unsupported size
   before misalignment (#235) [@phsauter](https://github.com/phsauter)
+- Abstract commands: drain a command that is still running when `dmactive` is cleared, end a command
+  whose hart resumes late with `cmderr=4`, and ignore Resuming stores during a reset (#239)
+  [@phsauter](https://github.com/phsauter)
 
 ## [0.11.0] - 2026-12-15
 ### Added

@@ -189,6 +189,12 @@ output logic                  dmactive_o
 OpenOCD cannot examine a hart that is unavailable, for example one held in reset until a boot hart releases it.
 Declare such harts with `-defer-examine` and run `arp_examine` after their release.
 
+Clearing `dmactive` does not abort an abstract command that a hart already executes.
+After reactivation, `abstractcs.busy` stays set until that hart returns to the debug ROM loop, resumes or is reset, and commands to any hart fail with `cmderr` 1 (busy) until then.
+Connect `hart_reset_i` for every hart: resetting a hung hart releases its command, which otherwise needs `ndmreset` or `rst_ni`.
+Any event that loses the state of a hart, such as a power-down, must assert its `hart_reset_i`; `unavailable_i` alone does not end a command.
+If `ndmreset_o` does not reset the harts, do not set `ndmreset` during a command: the Debug Module ends the command while the hart still executes it.
+
 ### Core Interface
 
 The debug system is compatible with any RISC-V-compliant CPU core that supports execution-based debugging according to the RISC-V Debug Specification, Section A.2.

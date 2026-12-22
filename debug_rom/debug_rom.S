@@ -117,8 +117,8 @@ _resume:
 .section .whereto
 whereto:
         nop
-        // Variable "ROM" This is : jal x0 abstract, jal x0 program_buffer,
-        //                or jal x0 resume, as desired.
+        // Variable "ROM" This is : jal x0 abstract or
+        //                jal x0 program_buffer, as desired.
         //                Debug Module state machine tracks what is 'desired'.
         //                We don't need/want to use jalr here because all of the
         //                Variable ROM contents are set by
