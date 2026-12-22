@@ -91,6 +91,7 @@ module dm_top #(
   logic                             cmderror_valid;
   dm::cmderr_e                      cmderror;
   logic                             cmdbusy;
+  logic                             cmddrain;
   logic [dm::ProgBufSize-1:0][31:0] progbuf;
   logic [dm::DataCount-1:0][31:0]   data_csrs_mem;
   logic [dm::DataCount-1:0][31:0]   data_mem_csrs;
@@ -148,6 +149,7 @@ module dm_top #(
     .cmderror_valid_i        ( cmderror_valid        ),
     .cmderror_i              ( cmderror              ),
     .cmdbusy_i               ( cmdbusy               ),
+    .cmddrain_o              ( cmddrain              ),
     .progbuf_o               ( progbuf               ),
     .data_i                  ( data_mem_csrs         ),
     .data_valid_i            ( data_valid            ),
@@ -230,6 +232,7 @@ module dm_top #(
     .cmderror_valid_o        ( cmderror_valid        ),
     .cmderror_o              ( cmderror              ),
     .cmdbusy_o               ( cmdbusy               ),
+    .cmddrain_i              ( cmddrain              ),
     .progbuf_i               ( progbuf               ),
     .data_i                  ( data_csrs_mem         ),
     .data_o                  ( data_mem_csrs         ),

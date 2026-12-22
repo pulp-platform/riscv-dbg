@@ -55,6 +55,7 @@ module dm_csrs #(
   input  logic                              cmderror_valid_i,  // an error occurred
   input  dm::cmderr_e                       cmderror_i,        // this error occurred
   input  logic                              cmdbusy_i,         // cmd is currently busy executing
+  output logic                              cmddrain_o,        // cmd belongs to an ended session
 
   output logic [dm::ProgBufSize-1:0][31:0]  progbuf_o, // to system bus
   output logic [dm::DataCount-1:0][31:0]    data_o,
@@ -172,7 +173,7 @@ module dm_csrs #(
   dm::cmderr_e        cmderr_d, cmderr_q;
   dm::command_t       command_d, command_q;
   logic               cmd_valid_d, cmd_valid_q;
-  logic               cmdbusy;
+  logic               cmdbusy, cmdreset, cmddrain_q;
   dm::abstractauto_t  abstractauto_d, abstractauto_q;
   dm::sbcs_t          sbcs_d, sbcs_q;
   dm::sbcs_t          sbcs_rdata;
@@ -235,6 +236,7 @@ module dm_csrs #(
   logic [19:0]           dmcontrol_write_hartsel;
   logic [HartSelLen-1:0] dmcontrol_write_hart;
   logic                  dmcontrol_write_hart_valid;
+  logic                  dmcontrol_locked;
   logic                  dmcontrol_write_accepted;
   logic                  dmcontrol_write_resumereq;
   logic                  dmcontrol_write_haltreq;
@@ -246,7 +248,12 @@ module dm_csrs #(
   // types instead.
   assign autoexecdata_idx = 4'({dm_csr_addr} - {dm::Data0});
 
-  assign cmdbusy = cmd_valid_q || cmdbusy_i;
+  // A command that outlives its session drains with its registers intact, which are then cleared
+  assign cmdreset   = !dmcontrol_q.dmactive || cmddrain_q;
+  assign cmddrain_o = cmddrain_q;
+  assign cmdbusy    = cmd_valid_q || cmdbusy_i || cmddrain_q;
+  // Hart selection, halt and resume stay available during a drain
+  assign dmcontrol_locked = cmdbusy && !cmddrain_q;
 
   assign dmcontrol_write_hartsel = {dmi_req_i.data[15:6], dmi_req_i.data[25:16]}
                                    & HartSelMask;
@@ -255,7 +262,8 @@ module dm_csrs #(
   assign dmcontrol_write_accepted = dmi_req_ready_o && dmi_req_valid_i &&
                                     dtm_op == dm::DTM_WRITE &&
                                     dm_csr_addr == dm::DMControl;
-  assign dmcontrol_write_resumereq = dmcontrol_write_accepted && !cmdbusy && dmi_req_i.data[30];
+  assign dmcontrol_write_resumereq = dmcontrol_write_accepted && !dmcontrol_locked &&
+                                     dmi_req_i.data[30];
   assign dmcontrol_write_haltreq = dmi_req_i.data[31];
   assign dmcontrol_write_dmactive = dmi_req_i.data[0];
 
@@ -303,7 +311,7 @@ module dm_csrs #(
     abstractcs = '0;
     abstractcs.datacount = dm::DataCount;
     abstractcs.progbufsize = dm::ProgBufSize;
-    abstractcs.busy = cmdbusy;
+    abstractcs.busy = dmcontrol_q.dmactive && cmdbusy;
     abstractcs.cmderr = cmderr_q;
 
     // abstractautoexec
@@ -340,7 +348,7 @@ module dm_csrs #(
     if (dmi_req_ready_o && dmi_req_valid_i && dtm_op == dm::DTM_READ) begin
       unique case (dm_csr_addr) inside
         [(dm::Data0):DataEnd]: begin
-          resp_queue_inp.data = data_q[DataIndexWidth'(autoexecdata_idx)];
+          resp_queue_inp.data = cmdreset ? '0 : data_q[DataIndexWidth'(autoexecdata_idx)];
           if (!cmdbusy) begin
             // check whether we need to re-execute the command (just give a cmd_valid)
             if (cmderr_q == dm::CmdErrNone)
@@ -360,7 +368,8 @@ module dm_csrs #(
         dm::Command:      resp_queue_inp.data = '0;
         dm::NextDM:       resp_queue_inp.data = next_dm_addr_i;
         [(dm::ProgBuf0):ProgBufEnd]: begin
-          resp_queue_inp.data = progbuf_q[dmi_req_i.addr[$clog2(dm::ProgBufSize)-1:0]];
+          resp_queue_inp.data = cmdreset ? '0 :
+                                progbuf_q[dmi_req_i.addr[$clog2(dm::ProgBufSize)-1:0]];
           if (!cmdbusy) begin
             // check whether we need to re-execute the command (just give a cmd_valid)
             // range of autoexecprogbuf is 31:16
@@ -438,7 +447,7 @@ module dm_csrs #(
           end
         end
         dm::DMControl: begin
-          if (cmdbusy) begin
+          if (dmcontrol_locked) begin
             dmcontrol_d.ndmreset = dmi_req_i.data[1];
             dmcontrol_d.dmactive = dmi_req_i.data[0];
           end else begin
@@ -446,7 +455,7 @@ module dm_csrs #(
           end
           // Clearing dmactive resets all other fields, so ndmreset must not pulse
           if (!dmi_req_i.data[0]) dmcontrol_d = '0;
-          if (!cmdbusy && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
+          if (!dmcontrol_locked && dmcontrol_q.dmactive && dmcontrol_write_dmactive &&
               dmcontrol_write_hart_valid && SelectableHarts[dmcontrol_write_hart]) begin
             haltreq_d[dmcontrol_write_hart] = dmcontrol_write_haltreq;
             if (dmcontrol_d.ackhavereset) begin
@@ -700,6 +709,7 @@ module dm_csrs #(
       data_q         <= '0;
       sbcs_q         <= '{default: '0,  sbaccess: 3'd2};
       sbdrain_q      <= '0;
+      cmddrain_q     <= '0;
       sbaddr_q       <= '0;
       sbdata_q       <= '0;
       havereset_q    <= '1;
@@ -713,6 +723,16 @@ module dm_csrs #(
       sbdata_q       <= sbdata_d;
       havereset_q    <= SelectableHarts & havereset_d;
       hart_reset_q   <= hart_reset_i;
+      cmddrain_q     <= cmdreset && cmdbusy_i;
+      if (cmdreset && !cmdbusy_i) begin
+        command_q    <= '0;
+        progbuf_q    <= '0;
+        data_q       <= '0;
+      end else begin
+        command_q    <= command_d;
+        progbuf_q    <= progbuf_d;
+        data_q       <= data_d;
+      end
       // synchronous re-set of debug module, active-low, except for dmactive
       if (!dmcontrol_q.dmactive) begin
         dmcontrol_q.haltreq          <= '0;
@@ -732,21 +752,15 @@ module dm_csrs #(
         // this is the only write-able bit during reset
         dmcontrol_q.dmactive         <= dmcontrol_d.dmactive;
         cmderr_q                     <= dm::CmdErrNone;
-        command_q                    <= '0;
         cmd_valid_q                  <= '0;
         abstractauto_q               <= '0;
-        progbuf_q                    <= '0;
-        data_q                       <= '0;
       end else begin
         dmcontrol_q                  <= dmcontrol_d;
         haltreq_q                    <= haltreq_d;
         resume_pending_q             <= SelectableHarts & resume_pending_d;
         cmderr_q                     <= cmderr_d;
-        command_q                    <= command_d;
         cmd_valid_q                  <= cmd_valid_d;
         abstractauto_q               <= abstractauto_d;
-        progbuf_q                    <= progbuf_d;
-        data_q                       <= data_d;
       end
     end
   end

@@ -82,6 +82,7 @@ module tb_dm_mem #(
     .cmderror_valid_o     ( cmderror_valid         ),
     .cmderror_o           ( cmderror               ),
     .cmdbusy_o            ( cmdbusy                ),
+    .cmddrain_i           ( 1'b0                   ),
     .req_i                ( req                    ),
     .we_i                 ( we                     ),
     .addr_i               ( addr                   ),

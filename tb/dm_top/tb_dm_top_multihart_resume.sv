@@ -423,8 +423,13 @@ module tb_dm_top_multihart_resume #(
     write_debug_memory(HaltedAddr, 0);
     write_dmcontrol(0, 1'b1, 1'b0);
     expect_resume_request(0, 1'b1);
-    pulse_hart_reset(0);
+    // A Resuming store accepted during the reset acknowledges nothing
+    @(negedge clk);
+    hart_reset[0] = 1'b1;
+    write_debug_memory(ResumingAddr, 0);
+    hart_reset[0] = 1'b0;
     expect_resume_request(0, 1'b0);
+    expect_resume_ack(0, 1'b0);
 
     // Abort in Go with the reset held, which must also mask HALTED stores
     write_debug_memory(ResumingAddr, 0);
@@ -603,26 +608,119 @@ module tb_dm_top_multihart_resume #(
     end
   endtask
 
+  // Hart 0 stalls inside a command while the debugger starts a new session on another hart
+  task automatic check_command_drain;
+    logic [31:0] data;
+    logic [BusWidth-1:0] flags, whereto, image, operand, fetched;
+    logic [11:0] image_addr;
+    // CSR write, program buffer only, CSR write with postexec
+    logic [2:0][31:0] commands = {32'h0027_0340, 32'h0024_0000, 32'h0023_0340};
+
+    for (int unsigned i = 0; i < 6; i++) begin
+      automatic bit going_first = i[0];
+      automatic bit progbuf_only = i / 2 == 1;
+
+      write_debug_memory(HaltedAddr, 0);
+      write_debug_memory(HaltedAddr, LastHart);
+      write_dmcontrol(0, 1'b0, 1'b0);
+      write_dmi(8'(dm::Data0), 32'h1234_5678);
+      write_dmi(8'(dm::ProgBuf0), 32'h0012_8293);
+      // The last instruction of a CSR write restores s0
+      image_addr = progbuf_only ? 12'h360 : 12'h354;
+      write_dmi(8'(dm::Command), commands[i / 2]);
+      read_debug_memory(12'h400, flags);
+      if (!flags[0]) $fatal(1, "missing Go before deactivation");
+      if (going_first) write_debug_memory(GoingAddr, 0);
+      read_debug_memory(12'h300, whereto);
+      read_debug_memory(image_addr, image);
+      read_debug_memory(12'h380, operand);
+
+      write_dmcontrol(0, 1'b0, 1'b0, 1'b0, 1'b0);
+      expect_abstractcs(1'b0, dm::CmdErrNone, "command while inactive");
+      read_dmi(8'(dm::Data0), data);
+      if (data != '0) $fatal(1, "data0 readable while inactive");
+      read_dmi(8'(dm::ProgBuf0), data);
+      if (data != '0) $fatal(1, "program buffer readable while inactive");
+      write_dmcontrol(20'(LastHart), 1'b0, 1'b0);
+      expect_abstractcs(1'b1, dm::CmdErrNone, "command drain");
+      write_dmi(8'(dm::Command), access_register_command());
+      write_dmi(8'(dm::ProgBuf0), '1);
+      write_dmi(8'(dm::Data0), '1);
+      expect_abstractcs(1'b1, dm::CmdErrBusy, "command during a drain");
+      read_debug_memory(12'h400, flags);
+      if (flags[0]) $fatal(1, "Go survived deactivation");
+
+      write_dmcontrol(20'(LastHart), 1'b1, 1'b0);
+      expect_resume_request(LastHart, 1'b1);
+      write_debug_memory(ResumingAddr, LastHart);
+      expect_halted(LastHart, 1'b0);
+      write_debug_memory(HaltedAddr, LastHart);
+
+      if (!going_first) write_debug_memory(GoingAddr, 0);
+      read_debug_memory(12'h300, fetched);
+      if (fetched !== whereto) $fatal(1, "WhereTo changed during a drain");
+      read_debug_memory(image_addr, fetched);
+      if (fetched !== image) $fatal(1, "command changed during a drain");
+      read_debug_memory(12'h380, fetched);
+      if (fetched !== operand) $fatal(1, "data0 changed during a drain");
+      if (progbuf_only) write_debug_memory(ExceptionAddr, 0);
+      expect_abstractcs(1'b1, dm::CmdErrBusy, "drain before the Halted store");
+      write_debug_memory(HaltedAddr, 0);
+      expect_abstractcs(1'b1, dm::CmdErrBusy, "cycle that clears the drained registers");
+      expect_abstractcs(1'b0, dm::CmdErrBusy, "end of a drain");
+      write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+      read_dmi(8'(dm::Data0), data);
+      if (data != '0) $fatal(1, "data0 survived a drain");
+      read_dmi(8'(dm::ProgBuf0), data);
+      if (data != '0) $fatal(1, "program buffer survived a drain");
+      execute_access_register_command(LastHart);
+    end
+
+    // The hart may also finish while the DM is inactive, or lose the command to a reset
+    for (int unsigned i = 0; i < 2; i++) begin
+      write_debug_memory(HaltedAddr, 0);
+      write_dmcontrol(0, 1'b0, 1'b0);
+      write_dmi(8'(dm::Command), access_register_command());
+      write_dmcontrol(0, 1'b0, 1'b0, 1'b0, 1'b0);
+      if (i == 0) write_debug_memory(HaltedAddr, 0);
+      write_dmcontrol(0, 1'b0, 1'b0);
+      if (i == 1) begin
+        expect_abstractcs(1'b1, dm::CmdErrNone, "drain before the hart reset");
+        pulse_hart_reset(0);
+        @(negedge clk);
+      end
+      expect_abstractcs(1'b0, dm::CmdErrNone, "drain release");
+    end
+
+    // A hart that saw Resume in the old session leaves without running the new command
+    for (int unsigned i = 0; i < 2; i++) begin
+      write_debug_memory(HaltedAddr, 0);
+      write_dmcontrol(0, 1'b1, 1'b0);
+      expect_resume_flag(0, 1'b1);
+      write_dmcontrol(0, 1'b0, 1'b0, 1'b0, 1'b0);
+      write_dmcontrol(0, 1'b0, 1'b0);
+      if (i == 0) begin
+        write_dmi(8'(dm::Command), access_register_command());
+        expect_abstractcs(1'b1, dm::CmdErrNone, "command before a late resume");
+        write_debug_memory(ResumingAddr, 0);
+      end else begin
+        // The Resuming store arrives in the cycle that admits the command
+        fork
+          write_dmi(8'(dm::Command), access_register_command());
+          begin
+            @(negedge clk);
+            write_debug_memory(ResumingAddr, 0);
+          end
+        join
+      end
+      expect_abstractcs(1'b0, dm::CmdErrorHaltResume, "late resume");
+      write_dmi(8'(dm::AbstractCS), 32'h0000_0700);
+    end
+  endtask
+
   task automatic check_deactivation;
     logic [31:0] data;
-    logic [BusWidth-1:0] flags;
-    dm::abstractcs_t abstractcs;
     dm::sbcs_t sbcs;
-
-    // Deactivate both before and after the hart acknowledges Go.
-    write_debug_memory(HaltedAddr, 0);
-    for (int executing = 0; executing < 2; executing++) begin
-      write_dmi(8'(dm::Command), 32'h0022_1001);
-      read_debug_memory(12'h400, flags);
-      if (!flags[0]) $fatal(1, "Missing Go before deactivation");
-      if (executing == 1) write_debug_memory(GoingAddr, 0);
-      write_dmcontrol(0, 0, 0, 0, 0);
-      write_dmcontrol(0, 0, 0);
-      read_dmi(8'(dm::AbstractCS), data);
-      abstractcs = dm::abstractcs_t'(data);
-      read_debug_memory(12'h400, flags);
-      if (abstractcs.busy || flags[0]) $fatal(1, "Command survived deactivation");
-    end
 
     write_dmcontrol(0, 0, 0, 0, 0);
     write_dmi(8'(dm::SBData0), 1);
@@ -1111,6 +1209,7 @@ module tb_dm_top_multihart_resume #(
         if (!sbcs.sbbusy || !sbcs.sbbusyerror) $fatal(1, "missing SBA busy error");
       end
     end else if (NrHarts == 4) begin
+      check_command_drain();
       check_deactivation();
       // Power-of-two hart selection must preserve an unrelated stale
       // acknowledgement and support same-edge clear/ack traffic
@@ -1260,7 +1359,7 @@ module tb_dm_top_multihart_resume #(
   end
 
   initial begin
-    #(5us + NrHarts * 1us);
+    #(10us + NrHarts * 1us);
     $fatal(1, "tb_dm_top_multihart_resume: timeout");
   end
 
